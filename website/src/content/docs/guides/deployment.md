@@ -40,6 +40,15 @@ The server listens on loopback by default. Bind publicly only behind an explicit
 
 Configure `HttpLimits` to match the application rather than assuming that parser defaults fit every workload. Defaults are documented in the [HTTP boundary](/http-boundary/); limits and deadlines are positive and immutable. Dexpot supports validated `Content-Length`, not chunked transfer encoding. Unsupported `Expect` requests receive 417 before body reads; oversized inputs and deadline failures close the connection. HEAD responses contain no body after parsing, including error paths (admission can reject before the method is read).
 
+### Try proxy access logs locally
+
+The [loopback Caddy example](https://github.com/tugrulguner/dexpot/blob/main/examples/README.md#reverse-proxy-and-access-logs)
+uses Dexpot 0.11.0 or newer. It shows proxy-side JSON status and duration records for a
+success, a validation rejection, and an unmatched route. The sample omits request
+details and response headers from access logs. `Request.peer` still describes the
+direct connection from Caddy to Dexpot. No forwarded-header policy or framework hook
+is needed. This is a local HTTP diagnostic, not a production deployment recipe.
+
 ## Pair application resources
 
 Requires dexpot 0.8.0 or newer. Register synchronous context-manager factories with

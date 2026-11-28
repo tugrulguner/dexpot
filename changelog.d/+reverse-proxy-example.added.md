@@ -1,0 +1,1 @@
+Add a loopback Caddy example for status and duration logging and direct peer diagnostics using the existing Dexpot API.

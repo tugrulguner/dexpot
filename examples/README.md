@@ -51,6 +51,40 @@ Requires Dexpot 0.11.0 or newer. Run `uv run python examples/request_peer.py` an
 request `http://127.0.0.1:8000/peer`. The response contains the local client's IP and
 source port. The example binds only to loopback. Do not treat a peer address as identity.
 
+## Reverse proxy and access logs
+
+This local lab uses Dexpot 0.11.0 or newer and [Caddy](https://caddyserver.com/docs/install)
+(verified with Caddy 2.11.9). Both listeners bind only to IPv4 loopback, and the proxy
+has no TLS or admin endpoint. Do not use this example as a production configuration.
+
+From the repository root, start Dexpot and Caddy in separate terminals:
+
+```sh
+uv run python examples/request_peer.py
+```
+
+```sh
+caddy run --config examples/Caddyfile --adapter caddyfile
+```
+
+In a third terminal, send these requests through the proxy:
+
+```sh
+curl -i -H 'X-Forwarded-For: 192.0.2.22' http://127.0.0.1:8080/peer
+curl -i 'http://127.0.0.1:8080/double?n=no'
+curl -i http://127.0.0.1:8080/missing
+```
+
+Caddy emits JSON access records on stdout with statuses `200`, `422`, and `404` and
+durations in seconds. The access records omit the request object (including paths,
+queries, addresses and headers) and response headers. This does not change other
+diagnostic logging. The `/peer` response shows `127.0.0.1` and Caddy's ephemeral
+upstream port, not the forwarded address or the client-side port. That describes a
+connection, not a caller's identity. The access records do not confirm client receipt.
+
+Stop both processes with Ctrl-C. To move the backend, set `DEXPOT_EXAMPLE_PORT` in
+both terminals. Set `DEXPOT_PROXY_PORT` in Caddy's terminal to move the frontend.
+
 ## Cookie preferences
 
 Requires Dexpot 0.11.0 or newer. Start with
