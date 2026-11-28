@@ -308,6 +308,15 @@ unused-feature cost and resource retention against the continuous baseline befor
 
 #### 3.4 Optional hooks and scoped factories
 
+- **Deferred: public response-outcome hook.** Use ordinary Python wrappers for handler timing.
+  A wrapper misses rejections before the handler runs and cannot see failures while encoding
+  its return value. In a local v0.11.0 CRUD experiment on standard and free-threaded Python
+  3.14, the prototype grouped matched responses by the declared route template without
+  changing HTTP status or body. For that example, method, path, and status records plus a
+  small route map reproduced the counts. Revisit when a concrete application needs route
+  identity or timing from route match to status selection that its access logs cannot
+  supply. Define callback failure, latency, and concurrency behavior before adding an API.
+  A selected status does not prove delivery to the client.
 - Start with ordinary factories and closures; add scoped dependency machinery only when real
   examples demonstrate a need.
 - Compile applicable hook chains and any required dependency graph at registration. Keep
