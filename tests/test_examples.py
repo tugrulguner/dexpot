@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
+import json
 import os
 import socket
 import subprocess
@@ -12,6 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
@@ -89,6 +92,98 @@ def test_example_inventory_is_intentional_and_compiles() -> None:
     for filename in sorted(examples):
         source = (EXAMPLES / filename).read_text()
         compile(source, str(EXAMPLES / filename), "exec")
+
+
+def test_caddy_example_logs_status_without_request_details(tmp_path: Path) -> None:
+    binary = os.environ.get("DEXPOT_TEST_CADDY")
+    if not binary:
+        pytest.skip("set DEXPOT_TEST_CADDY to a Caddy executable")
+    log = tmp_path / "access.jsonl"
+    with _run_example("request_peer.py") as base, log.open("w+") as output:
+        proxy_port = _free_port()
+        env = dict(
+            os.environ,
+            DEXPOT_PROXY_PORT=str(proxy_port),
+            DEXPOT_EXAMPLE_PORT=base.rsplit(":", 1)[1],
+        )
+        with subprocess.Popen(
+            [
+                str(Path(binary).resolve()),
+                "run",
+                "--config",
+                str(EXAMPLES / "Caddyfile"),
+                "--adapter",
+                "caddyfile",
+            ],
+            cwd=tmp_path,
+            env=env,
+            stdout=output,
+            stderr=subprocess.PIPE,
+        ) as proxy:
+            conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=2)
+            try:
+                deadline = time.monotonic() + 8
+                while True:
+                    try:
+                        conn.connect()
+                        break
+                    except ConnectionRefusedError as exc:
+                        if proxy.poll() is not None or time.monotonic() >= deadline:
+                            raise RuntimeError("Caddy did not start") from exc
+                        time.sleep(0.05)
+                assert conn.sock is not None
+                client_port = conn.sock.getsockname()[1]
+                conn.request(
+                    "GET",
+                    "/peer?marker=demo-query",
+                    headers={"X-Forwarded-For": "192.0.2.22", "X-Demo": "demo-header"},
+                )
+                reply = conn.getresponse()
+                host, port = json.loads(reply.read())["peer"]
+                assert reply.status == 200 and host == "127.0.0.1"
+                assert type(port) is int and 0 < port <= 65535 and port != client_port
+                conn.request("GET", "/double?n=no")
+                reply = conn.getresponse()
+                assert (reply.status, json.loads(reply.read())) == (
+                    422,
+                    {"detail": "query parameter 'n': invalid"},
+                )
+                conn.request("GET", "/missing")
+                reply = conn.getresponse()
+                assert (reply.status, json.loads(reply.read())) == (404, {"detail": "not found"})
+            finally:
+                conn.close()
+                if proxy.poll() is None:
+                    proxy.terminate()
+                try:
+                    _, stderr = proxy.communicate(timeout=8)
+                except subprocess.TimeoutExpired:
+                    proxy.kill()
+                    proxy.communicate(timeout=2)
+                    raise
+            assert proxy.returncode == 0, stderr
+        output.seek(0)
+        raw = output.read()
+    entries = [json.loads(line) for line in raw.splitlines()]
+    assert [entry["status"] for entry in entries] == [200, 422, 404]
+    for entry in entries:
+        assert "request" not in entry and "resp_headers" not in entry
+        assert entry["duration"] >= 0
+    assert all(marker not in raw for marker in ("demo-query", "demo-header", "192.0.2.22"))
+
+
+def test_peer_example_has_a_typed_query_for_the_proxy_demo() -> None:
+    with (
+        _run_example("request_peer.py") as base,
+        httpx.Client(base_url=base, trust_env=False) as client,
+    ):
+        valid = client.get("/double?n=4")
+        invalid = client.get("/double?n=no")
+        assert (valid.status_code, valid.json()) == (200, {"doubled": 8})
+        assert (invalid.status_code, invalid.json()) == (
+            422,
+            {"detail": "query parameter 'n': invalid"},
+        )
 
 
 def test_minimal_example_serves_typed_path_response() -> None:

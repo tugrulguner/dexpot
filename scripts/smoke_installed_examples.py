@@ -560,6 +560,11 @@ def _check_request_peer(path: Path) -> None:
             assert reply.status == 200 and json.loads(reply.read()) == {"peer": expected}
         finally:
             connection.close()
+        assert _request(port, "GET", "/double?n=4")[0::2] == (200, {"doubled": 8})
+        assert _request(port, "GET", "/double?n=no")[0::2] == (
+            422,
+            {"detail": "query parameter 'n': invalid"},
+        )
 
 
 def main() -> None:
