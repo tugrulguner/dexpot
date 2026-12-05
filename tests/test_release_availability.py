@@ -199,3 +199,38 @@ def test_request_metadata_release_notes_and_links() -> None:
     ):
         assert f'\n<span id="{slug}-development-checkout"></span>\n\n### {title}\n' in route
         assert f"(/route-contract/#{slug})" in typed
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "README.md",
+        "src/dexpot/templates/skills/dexpot.md",
+        "website/src/content/docs/route-contract.md",
+        "website/src/content/docs/guides/typed-api.md",
+    ],
+)
+def test_msgspec_scope_fix_names_its_patch_release(relative: str) -> None:
+    paragraphs = (ROOT / relative).read_text().split("\n\n")
+    scope = next(p for p in paragraphs if "For ordinary names in postponed model annotations" in p)
+    assert "Dexpot 0.11.1 and newer" in scope
+    assert "module-qualified forward references" in scope
+    assert "development checkout" not in scope
+
+
+def test_0111_notes_and_proxy_source_availability() -> None:
+    import re
+    import tomllib
+
+    metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert tuple(map(int, metadata["project"]["version"].split("."))) >= (0, 11, 1)
+    notes = (ROOT / "CHANGELOG.md").read_text()
+    sections = re.findall(r"^## \[0\.11\.1\][^\n]*\n(.*?)(?=^## \[|\Z)", notes, re.M | re.S)
+    assert len(sections) == 1
+    assert "msgspec 0.23" in sections[0] and "Caddy example" in sections[0]
+    assert "response-outcome" not in sections[0]
+    examples = (ROOT / "examples/README.md").read_text()
+    proxy = examples.split("## Reverse proxy and access logs\n", 1)[1].split("\n## ", 1)[0]
+    assert "included in the Dexpot 0.11.1 source release" in proxy
+    assert "Dexpot 0.11.0 or newer" in proxy
+    assert (ROOT / "examples/Caddyfile").is_file()

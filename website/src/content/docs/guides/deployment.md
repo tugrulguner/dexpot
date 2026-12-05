@@ -43,7 +43,8 @@ Configure `HttpLimits` to match the application rather than assuming that parser
 ### Try proxy access logs locally
 
 The [loopback Caddy example](https://github.com/tugrulguner/dexpot/blob/main/examples/README.md#reverse-proxy-and-access-logs)
-uses Dexpot 0.11.0 or newer. It shows proxy-side JSON status and duration records for a
+is included in the Dexpot 0.11.1 source release and runs with Dexpot 0.11.0 or newer.
+It shows proxy-side JSON status and duration records for a
 success, a validation rejection, and an unmatched route. The sample omits request
 details and response headers from access logs. `Request.peer` still describes the
 direct connection from Caddy to Dexpot. No forwarded-header policy or framework hook
