@@ -150,3 +150,36 @@ def test_static_module_shadow_keeps_native_scope_precedence(monkeypatch, family)
             assert validator.is_valid(payload)
             assert exchange(app, payload) == (200, payload)
     assert len(observed) == 1
+
+
+def test_module_type_alias_does_not_inherit_model_type_parameters(monkeypatch):
+    module = ModuleType("_openapi_pep695_alias_scope")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(
+        compile(
+            "from __future__ import annotations\nimport msgspec\nT=str\n"
+            "type Alias = list[T]\n"
+            "class Box[T](msgspec.Struct):\n value:Alias\n",
+            module.__name__,
+            "exec",
+            dont_inherit=True,
+        ),
+        vars(module),
+    )
+    body_type = module.Box[int]
+    app = Dex(openapi=True)
+    app.post("/value", body=body_type)(lambda body: msgspec.to_builtins(body))
+    document = app.openapi()
+    validate(document)
+    schema = document["paths"]["/value"]["post"]["requestBody"]["content"]["application/json"][
+        "schema"
+    ]
+    validator = Draft202012Validator({"allOf": [schema], "components": document["components"]})
+    good, bad = {"value": ["ok"]}, {"value": [1]}
+    decoder = msgspec.json.Decoder(body_type)
+    assert msgspec.to_builtins(decoder.decode(msgspec.json.encode(good))) == good
+    with pytest.raises(msgspec.ValidationError):
+        decoder.decode(msgspec.json.encode(bad))
+    assert validator.is_valid(good) and not validator.is_valid(bad)
+    assert exchange(app, good) == (200, good)
+    assert exchange(app, bad)[0] == 422

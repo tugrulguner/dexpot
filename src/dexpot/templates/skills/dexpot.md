@@ -216,10 +216,11 @@ References must be statically resolvable: inherited class aliases and literal lo
 built-in dictionaries/lists/tuples are supported. Opaque attribute getters/descriptors, custom subscriptions or
 union operators, conditional type expressions and unresolved references reject rather than
 silently skipping a schema. Literal payloads and literal Annotated metadata remain values.
-Postponed model annotations resolve module names before class-local aliases. The
-development checkout also follows msgspec 0.23’s PEP 695 rule: type parameters take
-precedence over same-named module bindings. With older msgspec versions, the module
-binding takes precedence.
+For ordinary names in postponed model annotations, module bindings take precedence
+over class-local aliases. The development checkout follows msgspec 0.23's rule for
+PEP 695 type parameters: those parameters take precedence over same-named module
+bindings, including in module-qualified forward references. With older msgspec
+versions, the module binding takes precedence.
 Generic-model availability still follows native interpreter/msgspec support.
 Opaque module namespace getters, including replacement `__dict__` descriptors,
 are rejected before the exporter reads their namespace.

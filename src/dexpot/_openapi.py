@@ -317,6 +317,8 @@ def _declarative(
         return
     if isinstance(tp, typing.TypeAliasType):
         module = sys.modules.get(tp.__module__ or "")
+        # msgspec unwraps __value__ in its type collector, after resolving the
+        # model annotation. The alias does not inherit the model's type parameters.
         _declarative(
             tp.__value__, seen, _module_namespace(module) if module is not None else namespace
         )
