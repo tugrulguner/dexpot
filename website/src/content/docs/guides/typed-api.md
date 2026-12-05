@@ -171,7 +171,7 @@ built-in dictionaries/lists/tuples are supported. Opaque attribute getters/descr
 union operators, conditional type expressions and unresolved references reject rather than
 silently skipping a schema. Literal payloads and literal Annotated metadata remain values.
 For ordinary names in postponed model annotations, module bindings take precedence
-over class-local aliases. The development checkout follows msgspec 0.23's rule for
+over class-local aliases. Dexpot 0.11.1 and newer follow msgspec 0.23's rule for
 PEP 695 type parameters: those parameters take precedence over same-named module
 bindings, including in module-qualified forward references. With older msgspec
 versions, the module binding takes precedence.

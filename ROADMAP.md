@@ -299,6 +299,8 @@ Do not replace a failed throughput/tail gate with a source-level simplification 
 - **Included in v0.9.0:** opt-in OpenAPI export captures the same normalized endpoint
   metadata and msgspec schemas used by traffic, not a second handler-introspection pipeline.
   Automatic documentation UI and security inference remain outside this bounded increment.
+  **Fixed in v0.11.1:** the export guard follows msgspec 0.23 type-parameter precedence without
+  changing request decoding.
 
 Exit evidence: runnable examples under `examples/` for typed CRUD, pagination/repeated values,
 header authentication, transaction failure, outbound blocking I/O, custom response headers,
@@ -458,7 +460,8 @@ Run operational work alongside endpoint features, preserving the synchronous pro
   accepted connections, and overload recovery.
 - Configurable graceful-shutdown and per-connection deadlines.
 - Trusted-proxy and forwarded-header policy.
-- TLS guidance and explicit reverse-proxy deployment patterns.
+- TLS guidance and explicit reverse-proxy deployment patterns. The v0.11.1 source release
+  includes a loopback-only Caddy access-log example, not a production deployment pattern.
 - Health/readiness hooks that distinguish a live process from an accepting worker set.
 - Stable configuration objects and environment-variable validation at startup.
 - Linux and macOS multiprocess hardening; define an honest Windows strategy before claiming

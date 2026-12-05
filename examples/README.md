@@ -53,7 +53,8 @@ source port. The example binds only to loopback. Do not treat a peer address as 
 
 ## Reverse proxy and access logs
 
-This local lab uses Dexpot 0.11.0 or newer and [Caddy](https://caddyserver.com/docs/install)
+This local lab is included in the Dexpot 0.11.1 source release. It runs with
+Dexpot 0.11.0 or newer and [Caddy](https://caddyserver.com/docs/install)
 (verified with Caddy 2.11.9). Both listeners bind only to IPv4 loopback, and the proxy
 has no TLS or admin endpoint. Do not use this example as a production configuration.
 
