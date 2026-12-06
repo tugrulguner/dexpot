@@ -10,6 +10,17 @@ preparation assembles them here. Run `make changelog-draft` to preview the next 
 
 <!-- towncrier release notes start -->
 
+## [0.11.1] - 2026-12-05
+
+### Added
+
+- Add a loopback Caddy example for status and duration logging and direct peer diagnostics using the existing Dexpot API.
+
+### Fixed
+
+- Match msgspec 0.23's type-parameter precedence when checking declarative OpenAPI models, without changing request decoding or ordinary alias resolution.
+
+
 ## [0.11.0] - 2026-11-27
 
 ### Added

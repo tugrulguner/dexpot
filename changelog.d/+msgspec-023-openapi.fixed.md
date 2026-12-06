@@ -1,1 +1,0 @@
-Match msgspec 0.23's type-parameter precedence when checking declarative OpenAPI models, without changing request decoding or ordinary alias resolution.
