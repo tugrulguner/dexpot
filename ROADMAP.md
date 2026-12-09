@@ -64,6 +64,10 @@ or operating system; platform adapters must stay narrow, documented, and indepen
   these capabilities are not contingent on first winning every external benchmark.
 - **Parallel work:** production observability and resource budgets in milestone 5. Expand the
   ecosystem in milestone 6 as its underlying contracts become stable.
+- **Included in v0.9.1: dependency correction.** Require msgspec>=0.20 for
+  Python 3.14/3.14t while retaining msgspec>=0.19 on Python 3.12/3.13; qualify the native floors
+  separately from the locked latest-dependency lanes. This changes no runtime API or
+  native generic-model admission.
 
 Milestone numbers identify workstreams, not a waterfall. Every runtime-affecting change needs
 the applicable correctness, performance, and resource gates before promotion. Long-term goals
@@ -259,7 +263,11 @@ Do not replace a failed throughput/tail gate with a source-level simplification 
   and `Cookie("name")` scalar bindings in EndpointPlan, with strict conversions, validated
   defaults and deterministic sanitized 422 errors. It does not add repeated-value/list binding,
   lazy public Request views, proxy trust, dependency injection or OpenAPI; this milestone is
-  not complete. Repeated-value binding and other remaining contracts stay open.
+  not complete.
+- **Included in v0.10.0: repeated query values.** Explicit `Annotated[list[T], Query("name")]`
+  binds ordered occurrences for the same four scalar types, with matching OpenAPI array
+  serialization. Scalar duplicates remain invalid. Header/cookie collections, lazy public
+  views, proxy trust and hooks are not part of this increment.
 - **Included in v0.9.0: OpenAPI export.**
   `Dex(openapi=True)` captures registration-time schemas and exports a detached OpenAPI 3.1
   document through `app.openapi()`. It adds no automatic endpoint/UI or inferred security;
@@ -269,7 +277,7 @@ Do not replace a failed throughput/tail gate with a source-level simplification 
   SQLite resources and exclusive handler leases using the existing lifecycle API, including
   rollback and post-commit encoding failure. This adds no hooks or scoped dependency graph
   and does not complete this milestone; other remaining contracts stay open.
-- **Outbound HTTP ownership example (source checkout):** `examples/outbound_io.py`
+- **Outbound HTTP ownership example (included in v0.9.1):** `examples/outbound_io.py`
   uses existing lifecycle APIs, one exclusive outbound connection slot and fixed loopback
   teaching routes. It demonstrates bounded reads, socket timeouts, sanitized failure,
   exhaustion, recovery and cleanup without a framework client API or automatic retries.
@@ -280,13 +288,19 @@ Do not replace a failed throughput/tail gate with a source-level simplification 
 - Document that the same application source does not imply identical state sharing: GIL
   process fan-out replicates pools and caches, whereas FT threads share process-local state.
   Validate pool ownership, leases, thread safety, and total connection budgets explicitly.
-- Extend request context with lazy decoded query/cookie views and explicitly sourced client
-  metadata. Define repeated values, missing versus null, and trusted-proxy behavior.
+- **Included in v0.10.0: decoded query pairs.** `Request.query_pairs()` returns immutable
+  decoded pairs in wire order on demand. Raw `Request.query` is unchanged.
+- **Included in v0.11.0: parsed cookie pairs.** `Request.cookie_pairs()` parses ordered
+  cookies on demand without changing normalized headers or typed scalar cookie bindings.
+- **Included in v0.11.0: direct socket peer.** `Request.peer` exposes the connected
+  TCP endpoint or `None` when unavailable. Trusted-proxy behavior remains separate.
 - Add typed query/header/cookie binding with explicit ambiguity resolution and registration-time
   validation, keeping ordinary Python functions and annotations central.
 - **Included in v0.9.0:** opt-in OpenAPI export captures the same normalized endpoint
   metadata and msgspec schemas used by traffic, not a second handler-introspection pipeline.
   Automatic documentation UI and security inference remain outside this bounded increment.
+  **Fixed in v0.11.1:** the export guard follows msgspec 0.23 type-parameter precedence without
+  changing request decoding.
 
 Exit evidence: runnable examples under `examples/` for typed CRUD, pagination/repeated values,
 header authentication, transaction failure, outbound blocking I/O, custom response headers,
@@ -296,6 +310,15 @@ unused-feature cost and resource retention against the continuous baseline befor
 
 #### 3.4 Optional hooks and scoped factories
 
+- **Deferred: public response-outcome hook.** Use ordinary Python wrappers for handler timing.
+  A wrapper misses rejections before the handler runs and cannot see failures while encoding
+  its return value. In a local v0.11.0 CRUD experiment on standard and free-threaded Python
+  3.14, the prototype grouped matched responses by the declared route template without
+  changing HTTP status or body. For that example, method, path, and status records plus a
+  small route map reproduced the counts. Revisit when a concrete application needs route
+  identity or timing from route match to status selection that its access logs cannot
+  supply. Define callback failure, latency, and concurrency behavior before adding an API.
+  A selected status does not prove delivery to the client.
 - Start with ordinary factories and closures; add scoped dependency machinery only when real
   examples demonstrate a need.
 - Compile applicable hook chains and any required dependency graph at registration. Keep
@@ -437,7 +460,8 @@ Run operational work alongside endpoint features, preserving the synchronous pro
   accepted connections, and overload recovery.
 - Configurable graceful-shutdown and per-connection deadlines.
 - Trusted-proxy and forwarded-header policy.
-- TLS guidance and explicit reverse-proxy deployment patterns.
+- TLS guidance and explicit reverse-proxy deployment patterns. The v0.11.1 source release
+  includes a loopback-only Caddy access-log example, not a production deployment pattern.
 - Health/readiness hooks that distinguish a live process from an accepting worker set.
 - Stable configuration objects and environment-variable validation at startup.
 - Linux and macOS multiprocess hardening; define an honest Windows strategy before claiming

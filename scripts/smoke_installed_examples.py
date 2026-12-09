@@ -35,6 +35,10 @@ EXPECTED_EXAMPLES = {
     "typed_inputs.py",
     "openapi.py",
     "outbound_io.py",
+    "repeated_query.py",
+    "decoded_query.py",
+    "cookie_preferences.py",
+    "request_peer.py",
 }
 
 
@@ -105,9 +109,12 @@ def _request(
     payload: object | None = None,
     *,
     raw: bytes | None = None,
+    cookie: str | None = None,
 ) -> tuple[int, dict[str, str], Any]:
     body: bytes | None = raw
     headers: dict[str, str] = {}
+    if cookie is not None:
+        headers["Cookie"] = cookie
     if payload is not None:
         body = json.dumps(payload, separators=(",", ":")).encode()
         headers["Content-Type"] = "application/json"
@@ -503,6 +510,63 @@ def _check_outbound(path: Path) -> None:
         assert _request(port, "GET", "/capacity")[2] == {"available": 1, "limit": 1}
 
 
+def _check_repeated_query(path: Path) -> None:
+    with _serve(path) as port:
+        cases = (
+            ("/items", 200, {"items": ["tea", "bread", "soap"]}),
+            ("/items?category=food&%63ategory=drinks", 200, {"items": ["tea", "bread"]}),
+            ("/items?category=", 200, {"items": []}),
+            (
+                "/items?category=food&category=%FF",
+                422,
+                {"detail": "query parameter 'category': encoding"},
+            ),
+        )
+        for endpoint, status, payload in cases:
+            assert _request(port, "GET", endpoint)[0::2] == (status, payload)
+
+
+def _check_decoded_query(path: Path) -> None:
+    with _serve(path) as port:
+        cases = (
+            ("/items?category=drinks&category=food&%6Frigin=France", 200, {"items": ["bread"]}),
+            ("/items?origin=%FF", 422, {"detail": "invalid query encoding"}),
+            ("/items?other=France", 422, {"detail": "unknown filter"}),
+        )
+        for endpoint, status, payload in cases:
+            assert _request(port, "GET", endpoint)[0::2] == (status, payload)
+
+
+def _check_cookie_preferences(path: Path) -> None:
+    with _serve(path) as port:
+        for cookie, status, payload in (
+            (None, 200, {"theme": "light"}),
+            ('theme="dark"; unrelated=ignored', 200, {"theme": "dark"}),
+            ("theme=dark; theme=light", 422, {"detail": "invalid theme preference"}),
+            ('theme=dark; other="unfinished', 422, {"detail": "invalid cookie header"}),
+        ):
+            assert _request(port, "GET", "/preferences", cookie=cookie)[0::2] == (status, payload)
+
+
+def _check_request_peer(path: Path) -> None:
+    with _serve(path) as port:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        try:
+            connection.connect()
+            assert connection.sock is not None
+            expected = list(connection.sock.getsockname()[:2])
+            connection.request("GET", "/peer", headers={"X-Forwarded-For": "192.0.2.22"})
+            reply = connection.getresponse()
+            assert reply.status == 200 and json.loads(reply.read()) == {"peer": expected}
+        finally:
+            connection.close()
+        assert _request(port, "GET", "/double?n=4")[0::2] == (200, {"doubled": 8})
+        assert _request(port, "GET", "/double?n=no")[0::2] == (
+            422,
+            {"detail": "query parameter 'n': invalid"},
+        )
+
+
 def main() -> None:
     discovered = {path.name for path in EXAMPLES.glob("*.py")}
     assert discovered == EXPECTED_EXAMPLES, discovered
@@ -520,6 +584,10 @@ def main() -> None:
     _check_database(EXAMPLES / "database.py")
     _check_database_retry(EXAMPLES / "database.py")
     _check_outbound(EXAMPLES / "outbound_io.py")
+    _check_repeated_query(EXAMPLES / "repeated_query.py")
+    _check_decoded_query(EXAMPLES / "decoded_query.py")
+    _check_cookie_preferences(EXAMPLES / "cookie_preferences.py")
+    _check_request_peer(EXAMPLES / "request_peer.py")
     print(
         f"installed dexpot {importlib.metadata.version('dexpot')} passed CLI and "
         f"HTTP smoke checks; examples inventory contains {len(discovered)} files"

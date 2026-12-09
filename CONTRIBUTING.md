@@ -68,6 +68,13 @@ than style preferences.
 
 ## Tests
 
+Keep the native dependency floor interpreter-specific: msgspec>=0.19 on Python 3.12/3.13,
+msgspec>=0.20 on Python 3.14/3.14t since v0.9.1. Run the full floor matrix as
+well as the locked latest-dependency lanes; verify actual FT state after native imports.
+Older msgspec.ValidationError versions are not ValueError subclasses. Assert the native
+validation exception explicitly while preserving rejection, wire-status and policy-restoration
+checks. Optional native generic support must not be invented by the framework.
+
 Database example changes must preserve bounded exclusive leases, parameterized SQL, durable
 writes, rollback inside handler transactions and validation before lease acquisition. Test
 startup rollback, exhaustion and held-handler shutdown on GIL and FT. An encoding failure
@@ -88,12 +95,24 @@ Raw supported captures remain strings; JSON body and response schemas have separ
 
 ### Typed scalar input sources
 
+Keep `Request.peer` sourced only from the direct IP socket, with `None` for unavailable
+or non-IP peers. Do not add lookup work on routes that do not request `Request` or derive
+peer metadata from HTTP headers.
+
+Since v0.10.0, list bindings are query-only. Preserve occurrence order, exact scalar
+item conversion, first-error behavior and sanitized 422s. Snapshot exact list defaults at
+registration and give each handler invocation its own list. Preserve the raw query and
+require OpenAPI `form`/`explode: true` for arrays.
+
 Included in v0.9.0: typed query/header/cookie inputs.
 `Annotated[T, Query("name")]`, `Header("name")`, and `Cookie("name")` use exact
 `str`/`int`/finite `float`/`bool` source bindings compiled in EndpointPlan. Preserve explicit
 names, immutable descriptors, exact-type defaults, atomic failures and existing invocation.
 Reject unsupported types/metadata and conflicting sources at registration. Typed-only routes
-must not allocate Request; unmarked routes must not parse queries/cookies. Measure the absent
+must not allocate Request; routes without typed inputs or an explicit `Request.query_pairs()`
+call must not decode query data. Cookies are parsed only for typed binding or an explicit
+`Request.cookie_pairs()` call. Preserve framing, case, order and duplicate occurrences in the
+explicit view; keep typed scalar rejection unchanged. Measure the absent
 feature's costs rather than asserting zero overhead.
 
 Test real handler argument types, normalized and repeated inputs, malformed encodings,

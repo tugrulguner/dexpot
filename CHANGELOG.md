@@ -10,6 +10,52 @@ preparation assembles them here. Run `make changelog-draft` to preview the next 
 
 <!-- towncrier release notes start -->
 
+## [0.11.1] - 2026-12-06
+
+### Added
+
+- Add a loopback Caddy example for status and duration logging and direct peer diagnostics using the existing Dexpot API.
+
+### Fixed
+
+- Match msgspec 0.23's type-parameter precedence when checking declarative OpenAPI models, without changing request decoding or ordinary alias resolution.
+
+
+## [0.11.0] - 2026-11-27
+
+### Added
+
+- Add `Request.cookie_pairs()` for on-demand parsing of ordered request cookies, preserving duplicate names without changing headers or typed scalar bindings.
+- Expose the direct TCP endpoint as `Request.peer` for handlers that request context, with `None` when unavailable and no forwarded-header trust.
+
+
+## [0.10.0] - 2026-11-25
+
+### Added
+
+- Add `Request.query_pairs()` for on-demand decoding of ordered query pairs without changing the raw query or typed bindings.
+- Add a maintainer benchmark calibration check that compares two same-wheel GIL and free-threaded recordings in both directions before screening a performance change. This does not change serving behavior.
+- Add opt-in repeated query parameters for lists of supported scalar types, with matching OpenAPI array serialization. Scalar parameters still reject duplicates.
+
+
+## [0.9.1] - 2026-11-16
+
+### Added
+
+- Add a runnable bounded outbound blocking-HTTP example with a local upstream fixture.
+- Expand the runnable client examples to show that identical and conflicting scalar query repeats are rejected, and demonstrate retry-safe SQLite creation using an operation ID recorded atomically with the write, including recovery after a committed write's reply fails.
+- Record the bounded macOS comparison of published Dexpot 0.8.1 and 0.9.0, preserving the initial free-threaded screen failures and separate longer confirmation without claiming a stable speedup or release regression.
+
+### Changed
+
+- Run the website visual browser suite in a pinned Playwright container with its browser preinstalled.
+
+### Fixed
+
+- Make the database retry example's concurrency regression honor bounded write-gate rejection, retain final replay and persistence checks, and report unexpected response details.
+- Require msgspec 0.20 or newer on Python 3.14 and free-threaded 3.14 to preserve native model fields, while retaining the 0.19 floor on Python 3.12 and 3.13.
+
+
 ## [0.9.0] - 2026-11-08
 
 ### Added

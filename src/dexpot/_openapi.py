@@ -25,6 +25,12 @@ from ._plans import _ApplicationCompilationDuringRegistration
 _COMPONENT = re.compile(r"^[A-Za-z0-9._-]+$")
 _MODEL_LOCK = RLock()
 _MODEL_SCHEMAS: dict[int, tuple[weakref.ReferenceType[Any], bytes]] = {}
+# msgspec 0.23 gives PEP 695 type parameters precedence, including in
+# module-bound ForwardRefs. Other names still resolve module-first.
+_MSGSPEC_VERSION = re.match(r"^(\d+)\.(\d+)", msgspec.__version__)
+_TYPE_PARAMETERS_FIRST = _MSGSPEC_VERSION is not None and tuple(
+    map(int, _MSGSPEC_VERSION.groups())
+) >= (0, 23)
 
 
 def _model(tp: Any) -> bool:
@@ -141,14 +147,24 @@ def _module_namespace(module: ModuleType | None) -> dict[str, Any]:
     return vars(module)
 
 
-def _declarative(tp: Any, seen: dict[int, Any], namespace: dict[str, Any] | None = None) -> None:
+def _declarative(
+    tp: Any,
+    seen: dict[int, Any],
+    namespace: dict[str, Any] | None = None,
+    parameters: dict[str, Any] | None = None,
+) -> None:
     """Reject calls in type-position forward references, not Literal/metadata strings."""
     namespace = namespace or {}
+    parameters = parameters or {}
     if isinstance(tp, typing.ForwardRef):
         module = sys.modules.get(tp.__forward_module__ or "")
         if module is not None:
-            parameters = namespace.get("__type_params__", ())
-            namespace = {**{p.__name__: p for p in parameters}, **_module_namespace(module)}
+            module_scope = _module_namespace(module)
+            namespace = (
+                {**module_scope, **parameters}
+                if _TYPE_PARAMETERS_FIRST
+                else {**parameters, **module_scope}
+            )
         tp = tp.__forward_arg__
     if isinstance(tp, str):
         tree = ast.parse(tp, mode="eval")
@@ -235,10 +251,10 @@ def _declarative(tp: Any, seen: dict[int, Any], namespace: dict[str, Any] | None
             if value is not missing:
                 if isinstance(value, (property, staticmethod, classmethod)):
                     unsupported()
-                _declarative(value, seen, namespace)
+                _declarative(value, seen, namespace, parameters)
             elif isinstance(node, ast.Constant):
                 if isinstance(node.value, str):
-                    _declarative(node.value, seen, namespace)
+                    _declarative(node.value, seen, namespace, parameters)
                 elif node.value is not None and node.value is not Ellipsis:
                     unsupported()
             elif isinstance(node, ast.Subscript):
@@ -271,7 +287,7 @@ def _declarative(tp: Any, seen: dict[int, Any], namespace: dict[str, Any] | None
                     )
                 ):
                     unsupported()
-                _declarative(root, seen, namespace)
+                _declarative(root, seen, namespace, parameters)
                 visit(node.slice)
             elif isinstance(node, ast.Tuple):
                 for child in node.elts:
@@ -297,44 +313,47 @@ def _declarative(tp: Any, seen: dict[int, Any], namespace: dict[str, Any] | None
     if isinstance(tp, type):
         _ordinary_attribute_access(tp)
     if isinstance(tp, typing.NewType):
-        _declarative(tp.__supertype__, seen, namespace)
+        _declarative(tp.__supertype__, seen, namespace, parameters)
         return
     if isinstance(tp, typing.TypeAliasType):
         module = sys.modules.get(tp.__module__ or "")
+        # msgspec unwraps __value__ in its type collector, after resolving the
+        # model annotation. The alias does not inherit the model's type parameters.
         _declarative(
             tp.__value__, seen, _module_namespace(module) if module is not None else namespace
         )
         return
     if isinstance(tp, typing.TypeVar):
-        _declarative(tp.__bound__, seen, namespace)
+        _declarative(tp.__bound__, seen, namespace, parameters)
         for child in tp.__constraints__:
-            _declarative(child, seen, namespace)
+            _declarative(child, seen, namespace, parameters)
         return
     origin = typing.get_origin(tp)
     if origin is typing.Literal:
         return
     args = typing.get_args(tp)
     if origin is typing.Annotated:
-        _declarative(args[0], seen, namespace)
+        _declarative(args[0], seen, namespace, parameters)
         return
     if origin is not None:
-        _declarative(origin, seen, namespace)
+        _declarative(origin, seen, namespace, parameters)
         for child in args:
-            _declarative(child, seen, namespace)
+            _declarative(child, seen, namespace, parameters)
     if not isinstance(tp, type):
         return
     if not _model(tp):
         return
     for base in tp.__mro__:
         module = sys.modules.get(base.__module__)
-        # Match msgspec's annotation evaluator: module bindings take precedence
-        # over class locals (including type parameters) when names collide.
+        params = {p.__name__: p for p in getattr(base, "__type_params__", ())}
         scope = dict(vars(base))
-        scope.update({p.__name__: p for p in getattr(base, "__type_params__", ())})
+        scope.update(params)
         scope.update(_module_namespace(module))
+        if _TYPE_PARAMETERS_FIRST:
+            scope.update(params)
         # TypedDict/NamedTuple expose annotations through descriptors on Python 3.14.
         for annotation in getattr(base, "__annotations__", {}).values():
-            _declarative(annotation, seen, scope)
+            _declarative(annotation, seen, scope, params)
 
 
 def _schema(tp: Any, prefix: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -435,15 +454,19 @@ class Registry:
                 int: {"type": "integer"},
                 float: {"type": "number"},
                 bool: {"type": "boolean"},
-            }[binding.annotation].copy()
+            }[binding.scalar_type].copy()
             param = {
                 "name": binding.name,
                 "in": binding.source,
                 "required": binding.default is _MISSING,
                 "schema": schema,
             }
+            if binding.repeated:
+                param.update(style="form", explode=True, schema={"type": "array", "items": schema})
             if binding.default is not _MISSING:
-                param["schema"]["default"] = binding.default
+                param["schema"]["default"] = (
+                    list(binding.default) if binding.repeated else binding.default
+                )
             parameters.append(param)
         operation: dict[str, Any] = {"responses": {}}
         if route.summary:

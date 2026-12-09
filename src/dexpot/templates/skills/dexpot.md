@@ -17,6 +17,12 @@ Do not introduce `async def`, an ASGI adapter, or a second dispatcher just for t
 
 ## Minimal application
 
+Dependency compatibility: Dexpot v0.9.1 and newer require msgspec>=0.20 on Python 3.14/3.14t
+and retain msgspec>=0.19 on Python 3.12/3.13. When installing older v0.9.0 on 3.14, use
+`pip install "dexpot[cli]==0.9.0" "msgspec>=0.20"`. Older native decoders can silently
+omit ordinary Struct fields. Preserve native generic-model availability rather than
+patching native annotation internals in application code.
+
 ```python
 import msgspec
 
@@ -121,18 +127,37 @@ with `Annotated[int, Query("limit")]`, `Annotated[str, Header("x-request-id")]`,
 accept only true/false in ASCII case-insensitive form. Defaults must have the exact declared
 type; missing selects a valid default, while empty/invalid present values do not.
 
-Required missing, repeated requested query/cookie names, invalid conversions and selected-value
+In Dexpot 0.10.0 or newer, use
+`Annotated[list[str], Query("tag")]` for `?tag=python&tag=api`. Order and duplicates are
+preserved. Missing required lists return 422; an exact list default is copied per request.
+An empty occurrence is one empty string, not an empty array. Lists are query-only.
+
+Required missing, repeated requested scalar query/cookie names, invalid conversions and selected-value
 UTF-8 errors return 422 before the handler. New errors contain only source/declared alias/fixed
 reason, never supplied values. Header names are case-insensitive and values already normalized;
 repeated physical headers are comma-folded, not independently recoverable. Query names/values
-decode UTF-8 and plus-as-space only on marked routes; unknown values are ignored, but malformed
+decode UTF-8 and plus-as-space during typed binding; unknown values are ignored, but malformed
 name encodings fail lookup. `%GG` still fails at the HTTP parser with 400 on every route.
 Cookies use strict ASCII cookie pairs, optional balanced quotes, no URL decoding, and reject
 malformed headers when needed. Do not treat a header's presence as authentication.
 
 Raw Request query/header views and the existing path/body rules remain separate. No DI,
-OpenAPI, lists/Optional/Enum/extra Annotated metadata, new path conversions or proxy trust are
+automatic OpenAPI serving, Optional/Enum/extra Annotated metadata, new path conversions or proxy trust are
 provided by this feature. Follow the full route contract for cookie framing and error ordering.
+
+In Dexpot 0.10.0 or newer, `request.query_pairs()` explicitly decodes all query
+names and values into immutable ordered pairs, preserving repeats and empty values. It raises
+`ValueError` for invalid UTF-8; catch it to choose a client response. `Request.query` stays raw.
+
+With Dexpot 0.11.0 or newer, `request.cookie_pairs()` parses the normalized
+Cookie header on demand using the strict cookie grammar. It returns immutable ordered pairs
+with case-sensitive names and duplicates preserved, strips balanced quotes, and does not
+URL-decode values. Malformed syntax raises a sanitized `ValueError`. Headers and typed cookie
+bindings stay unchanged. Do not treat or echo arbitrary cookie values as trusted data.
+
+With Dexpot 0.11.0 or newer, `request.peer` is the direct TCP `(ip, port)`
+or `None` if unavailable. It ignores forwarding headers. Behind a proxy it describes the
+proxy connection, not the original client, and does not establish identity.
 
 Inject parsed request context by annotating a parameter with `Request`; the parameter name and
 position are unrestricted:
@@ -191,8 +216,11 @@ References must be statically resolvable: inherited class aliases and literal lo
 built-in dictionaries/lists/tuples are supported. Opaque attribute getters/descriptors, custom subscriptions or
 union operators, conditional type expressions and unresolved references reject rather than
 silently skipping a schema. Literal payloads and literal Annotated metadata remain values.
-Postponed model annotations follow native module-before-class lookup, including
-PEP 695 type parameters; class-local aliases remain fallbacks when unshadowed.
+For ordinary names in postponed model annotations, module bindings take precedence
+over class-local aliases. Dexpot 0.11.1 and newer follow msgspec 0.23's rule for
+PEP 695 type parameters: those parameters take precedence over same-named module
+bindings, including in module-qualified forward references. With older msgspec
+versions, the module binding takes precedence.
 Generic-model availability still follows native interpreter/msgspec support.
 Opaque module namespace getters, including replacement `__dict__` descriptors,
 are rejected before the exporter reads their namespace.

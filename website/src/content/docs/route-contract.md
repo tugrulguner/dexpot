@@ -86,7 +86,7 @@ for numeric/bool inputs. Invalid present data never falls back to a default.
   segments and do not split semicolons. Decode names with strict UTF-8 percent decoding and
   plus-as-space before matching: limit and %6cimit are duplicates. Decode only requested
   values. Unknown values (including %FF) and unknown duplicates are ignored. Undecodable names
-  fail the typed query source; repeated requested keys fail even if values agree.
+  fail the typed query source; repeated requested scalar keys fail even if values agree.
 - Headers: use the existing lowercase dictionary and outer-whitespace-normalized values.
   Physical duplicates are already comma-folded: str sees `1, 2`, while int rejects it. Do not
   claim physical-duplicate detection or treat header presence as authentication.
@@ -133,8 +133,48 @@ marked inputs then validate in handler declaration order. Parse a source lazily 
 binding; its structural errors precede per-binding checks there. Return only the first error
 before the handler runs. Keep-alive/pipelining recovery, HEAD body suppression and method
 matching are unchanged. Decoded state belongs to one request, not a route or reused connection.
-Typed-only handlers need no public Request allocation; unmarked routes do not parse query/cookie
-data. Typed binding does not implicitly enable OpenAPI, DI, lists/repeated-value binding, public lazy views or proxy trust.
+Typed-only handlers need no public Request allocation. Query decoding occurs only for typed
+binding or an explicit `Request.query_pairs()` call. Typed binding does not implicitly enable
+OpenAPI, DI or proxy trust.
+
+### Repeated query values
+
+<span id="repeated-query-values-development-checkout"></span>
+
+Requires Dexpot 0.10.0 or newer. Use `Annotated[list[T], Query("tag")]`, where `T` is `str`, `int`,
+finite `float` or `bool`. Each occurrence supplies one item in wire order, including duplicates.
+Commas do not split values. A missing key returns 422 unless an exact list default was
+declared; defaults are snapshotted at registration and copied per request. `?tag` and
+`?tag=` each supply one empty value, accepted only for strings. An invalid item rejects
+the entire binding before the handler runs. Headers and cookies stay scalar. OpenAPI
+describes lists as query arrays with `style: form` and `explode: true`.
+
+### Decoded query pairs
+
+<span id="decoded-query-pairs-development-checkout"></span>
+
+Requires Dexpot 0.10.0 or newer. Call `request.query_pairs()` for filters with dynamic names.
+It decodes names and values as UTF-8 on demand (`+` becomes a space) and returns an
+immutable tuple of `(name, value)` pairs in wire order, including duplicates. A missing
+key has no pair; `?tag` and `?tag=` both produce `("tag", "")`. Empty `&` segments are
+ignored and `=value` has an empty name. Decoding is not cached; keep the result locally
+if you need it twice. `Request.query` remains raw. Invalid UTF-8 anywhere in the pairs
+raises a sanitized `ValueError`; the handler can catch it and choose its response.
+Malformed percent escapes on the wire still receive parser-level 400 before the handler.
+This method neither declares an OpenAPI parameter nor changes typed bindings.
+
+<span id="parsed-cookie-pairs-development-checkout"></span>
+
+### Parsed cookie pairs
+
+Requires Dexpot 0.11.0 or newer. `request.cookie_pairs()` parses the normalized `Cookie` header
+on demand. It returns an immutable tuple of `(name, value)` pairs in wire order, including
+duplicates across header lines. Names are case-sensitive. Empty values are retained, balanced
+quotes are removed, and neither `%xx` nor `+` is decoded. An absent or empty header gives `()`.
+The same strict syntax as typed cookie binding applies; one malformed pair raises
+`ValueError("invalid cookie header")`. The handler chooses the response. Parsing is not cached,
+does not mutate `Request.headers`, and does not change typed scalar duplicate rejection.
+Treat cookie values as untrusted and do not echo credentials.
 
 The [typed-input example](https://github.com/tugrulguner/dexpot/blob/main/examples/typed_inputs.py)
 requires dexpot 0.9.0 or newer.
@@ -169,8 +209,11 @@ References must be statically resolvable: inherited class aliases and literal lo
 built-in dictionaries/lists/tuples are supported. Opaque attribute getters/descriptors, custom subscriptions or
 union operators, conditional type expressions and unresolved references reject rather than
 silently skipping a schema. Literal payloads and literal Annotated metadata remain values.
-Postponed model annotations follow native module-before-class lookup, including
-PEP 695 type parameters; class-local aliases remain fallbacks when unshadowed.
+For ordinary names in postponed model annotations, module bindings take precedence
+over class-local aliases. Dexpot 0.11.1 and newer follow msgspec 0.23's rule for
+PEP 695 type parameters: those parameters take precedence over same-named module
+bindings, including in module-qualified forward references. With older msgspec
+versions, the module binding takes precedence.
 Generic-model availability still follows native interpreter/msgspec support.
 Opaque module namespace getters, including replacement `__dict__` descriptors,
 are rejected before the exporter reads their namespace.
@@ -272,6 +315,17 @@ def create_with_context(item: ItemIn, account_id: int, *, request: Request) -> d
 ```
 
 The request object is allocated only for handlers that ask for it. It is frozen and contains the decoded route values, raw query string, lowercase headers, received body bytes, and the same validated body object passed to the handler.
+
+<span id="direct-socket-peer-development-checkout"></span>
+
+### Direct socket peer
+
+Requires Dexpot 0.11.0 or newer. `request.peer` is the direct TCP endpoint as an immutable
+`(ip, port)` tuple. A manually constructed request defaults to `None`; a non-IP socket
+or failed peer lookup also yields `None`. IPv6 flow and scope fields are not included.
+Only handlers that ask for `Request` incur the lookup. Forwarded headers do not affect
+this field: behind a reverse proxy, the peer is the proxy, not necessarily the caller.
+Do not use the peer address as authentication.
 
 
 ## Database resource example

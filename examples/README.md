@@ -33,6 +33,10 @@ credentials or an external database/network service.
 | `lifecycle.py` | Serving-time acquisition, explicit resource access, reverse cleanup, partial-startup rollback |
 | `database.py` | Bounded process-local SQLite connections, exclusive handler leases, durable writes, rollback and the post-commit encoding boundary |
 | `outbound_io.py` | Bounded process-local blocking HTTP connections, fixed loopback targets, sanitized failures, timeout, exhaustion and recovery |
+| `repeated_query.py` | Query-only typed list filters, an omitted default, explicit empty values and invalid encoding |
+| `decoded_query.py` | Dynamic filters using a decoded query view and explicit key validation |
+| `cookie_preferences.py` | Read a display preference without returning unrelated cookies |
+| `request_peer.py` | Local diagnostic for the direct TCP peer, without trusting forwarding headers |
 | `typed_inputs.py` | Explicit scalar Query/Header/Cookie sources, pagination/filtering, defaults, strict failures and raw Request compatibility |
 | `openapi.py` | Opt-in OpenAPI snapshots, explicit JSON document serving/file export, checked 201 responses and input validation |
 
@@ -40,6 +44,90 @@ credentials or an external database/network service.
 target the versions stated below. No example introduces dependency injection or
 the experimental socket-I/O redesign. Public Request query/header metadata stays
 raw; application state is not shared across GIL worker processes.
+
+## Direct socket peer
+
+Requires Dexpot 0.11.0 or newer. Run `uv run python examples/request_peer.py` and
+request `http://127.0.0.1:8000/peer`. The response contains the local client's IP and
+source port. The example binds only to loopback. Do not treat a peer address as identity.
+
+## Reverse proxy and access logs
+
+This local lab is included in the Dexpot 0.11.1 source release. It runs with
+Dexpot 0.11.0 or newer and [Caddy](https://caddyserver.com/docs/install)
+(verified with Caddy 2.11.9). Both listeners bind only to IPv4 loopback, and the proxy
+has no TLS or admin endpoint. Do not use this example as a production configuration.
+
+From the repository root, start Dexpot and Caddy in separate terminals:
+
+```sh
+uv run python examples/request_peer.py
+```
+
+```sh
+caddy run --config examples/Caddyfile --adapter caddyfile
+```
+
+In a third terminal, send these requests through the proxy:
+
+```sh
+curl -i -H 'X-Forwarded-For: 192.0.2.22' http://127.0.0.1:8080/peer
+curl -i 'http://127.0.0.1:8080/double?n=no'
+curl -i http://127.0.0.1:8080/missing
+```
+
+Caddy emits JSON access records on stdout with statuses `200`, `422`, and `404` and
+durations in seconds. The access records omit the request object (including paths,
+queries, addresses and headers) and response headers. This does not change other
+diagnostic logging. The `/peer` response shows `127.0.0.1` and Caddy's ephemeral
+upstream port, not the forwarded address or the client-side port. That describes a
+connection, not a caller's identity. The access records do not confirm client receipt.
+
+Stop both processes with Ctrl-C. To move the backend, set `DEXPOT_EXAMPLE_PORT` in
+both terminals. Set `DEXPOT_PROXY_PORT` in Caddy's terminal to move the frontend.
+
+## Cookie preferences
+
+Requires Dexpot 0.11.0 or newer. Start with
+`uv run python examples/cookie_preferences.py`, then try:
+
+```sh
+curl -i http://127.0.0.1:8000/preferences -H 'Cookie: theme=dark; unrelated=ignored'
+```
+
+The response contains only the selected theme. No theme defaults to `light`; duplicate
+or unsupported themes and malformed Cookie headers receive 422. This is a display
+preference, not authentication.
+
+## Repeated query filters
+
+This example requires Dexpot 0.10.0 or newer.
+
+```bash
+uv run python examples/repeated_query.py
+```
+
+From a second terminal:
+
+```bash
+curl -i 'http://127.0.0.1:8000/items?category=food&category=drinks'
+curl -i 'http://127.0.0.1:8000/items'
+curl -i 'http://127.0.0.1:8000/items?category='
+```
+
+The first request matches both categories. Omission uses the empty-list default (no filter);
+`category=` instead supplies one empty string and matches nothing.
+
+## Dynamic query filters
+
+Requires Dexpot 0.10.0 or newer. Start with `uv run python examples/decoded_query.py`.
+
+```sh
+curl -i 'http://127.0.0.1:8000/items?category=drinks&category=food&origin=France'
+```
+
+This returns `{"items":["bread"]}`: a product can match either category, but must also match
+the origin. The handler uses `request.query_pairs()` and rejects unknown filter names explicitly.
 
 ## Database resources and transactions
 
@@ -405,7 +493,7 @@ termination may skip Python cleanup.
 
 ## Bounded outbound blocking HTTP
 
-Run `uv run python examples/outbound_io.py` from the source checkout. This addition uses
+Included in Dexpot 0.9.1 or newer. Run `uv run python examples/outbound_io.py`. This example uses
 existing framework APIs; it is not built-in outbound transport. One serving process owns
 one exclusive HTTP connection slot and a single-threaded loopback teaching service under
 `app.lifespan`. All outbound paths are fixed; clients cannot supply a destination URL.

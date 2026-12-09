@@ -13,6 +13,13 @@ python -m pip install 'dexpot[cli]'
 
 On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`. This guide uses a local-only listener; it does not expose the example to a network.
 
+For older v0.9.0 on Python 3.14/3.14t, install with
+`python -m pip install 'dexpot[cli]==0.9.0' 'msgspec>=0.20'`. Its metadata does not enforce
+this native-decoder floor; older decoders can silently omit ordinary Struct fields.
+Dexpot v0.9.1 and newer enforce `msgspec>=0.20` on 3.14 and retain `msgspec>=0.19`
+on Python 3.12/3.13. Optional generic
+schema support still follows native interpreter/msgspec availability.
+
 ## 1. Declare the wire shapes and routes
 
 Save as `main.py`:
@@ -83,11 +90,26 @@ See [`examples/typed_crud.py`](https://github.com/tugrulguner/dexpot/blob/main/e
 
 ## 4. Explicit scalar inputs
 
-Included in v0.9.0: typed query/header/cookie inputs.
-The public-install workflow above remains valid for JSON APIs; use a source checkout containing
-this feature for `Annotated[T, Query('name')]`, `Header('name')` and `Cookie('name')`.
+For multi-select filters such as `?category=food&category=drinks`, see the
+[repeated query contract](/route-contract/#repeated-query-values)
+and the [runnable filtering example](https://github.com/tugrulguner/dexpot/blob/main/examples/repeated_query.py).
+Repeated query lists and decoded query pairs require Dexpot 0.10.0 or newer.
 
-From that checkout, run:
+For filter names chosen at request time, use [decoded query pairs](/route-contract/#decoded-query-pairs)
+instead. It decodes on demand without changing `Request.query` and does not declare OpenAPI parameters.
+
+For cookies with names not declared at registration, Dexpot 0.11.0 or newer provides
+[parsed cookie pairs](/route-contract/#parsed-cookie-pairs) and a
+[display preference example](https://github.com/tugrulguner/dexpot/blob/main/examples/cookie_preferences.py).
+
+For connection diagnostics, see [direct socket peer](/route-contract/#direct-socket-peer)
+(Dexpot 0.11.0 or newer). This feature does not interpret forwarding headers.
+
+Included in v0.9.0: typed query/header/cookie inputs.
+The public-install workflow above supports `Annotated[T, Query('name')]`, `Header('name')`
+and `Cookie('name')`; no source-only installation is needed for these released bindings.
+
+To run the complete repository example from a checkout, use:
 
 ```bash
 uv sync --all-extras
@@ -148,8 +170,11 @@ References must be statically resolvable: inherited class aliases and literal lo
 built-in dictionaries/lists/tuples are supported. Opaque attribute getters/descriptors, custom subscriptions or
 union operators, conditional type expressions and unresolved references reject rather than
 silently skipping a schema. Literal payloads and literal Annotated metadata remain values.
-Postponed model annotations follow native module-before-class lookup, including
-PEP 695 type parameters; class-local aliases remain fallbacks when unshadowed.
+For ordinary names in postponed model annotations, module bindings take precedence
+over class-local aliases. Dexpot 0.11.1 and newer follow msgspec 0.23's rule for
+PEP 695 type parameters: those parameters take precedence over same-named module
+bindings, including in module-qualified forward references. With older msgspec
+versions, the module binding takes precedence.
 Generic-model availability still follows native interpreter/msgspec support.
 Opaque module namespace getters, including replacement `__dict__` descriptors,
 are rejected before the exporter reads their namespace.

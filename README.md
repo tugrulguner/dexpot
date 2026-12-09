@@ -99,6 +99,13 @@ A bounded, opt-in OpenAPI export is described below.
 pip install "dexpot[cli]"
 ```
 
+Dexpot v0.9.1 and newer require `msgspec>=0.20` on Python 3.14/3.14t; Python 3.12/3.13
+retain `msgspec>=0.19`. Older v0.9.0
+metadata does not enforce the Python 3.14 floor; install that release on 3.14 with
+`pip install "dexpot[cli]==0.9.0" "msgspec>=0.20"`. Older decoders can silently omit
+fields declared without postponed annotations. Generic-model support still follows the
+installed interpreter and msgspec version; this correction does not add new schema support.
+
 ### 2. Define an application
 
 Create `main.py`:
@@ -243,6 +250,18 @@ validate/convert them in application code, or use a typed JSON body where approp
 
 ### Explicit scalar input sources
 
+Starting with Dexpot 0.10.0, bind repeated query keys with
+`Annotated[list[str], Query("tag")]`: `?tag=python&tag=api` binds in wire order.
+Scalar duplicates still return 422; `Request.query` stays raw.
+See the [runnable filtering example](examples/repeated_query.py).
+
+For dynamic names, `request.query_pairs()` decodes ordered pairs
+on demand without changing `Request.query`. See [dynamic query filters](examples/decoded_query.py).
+
+Starting with Dexpot 0.11.0, `request.cookie_pairs()` parses cookies on demand without
+changing the normalized Cookie header or typed bindings. See the
+[display preference example](examples/cookie_preferences.py).
+
 Included in v0.9.0: typed query/header/cookie inputs.
 From source containing this feature, declare an explicit `Annotated` source:
 
@@ -303,8 +322,11 @@ References must be statically resolvable: inherited class aliases and literal lo
 built-in dictionaries/lists/tuples are supported. Opaque attribute getters/descriptors, custom subscriptions or
 union operators, conditional type expressions and unresolved references reject rather than
 silently skipping a schema. Literal payloads and literal Annotated metadata remain values.
-Postponed model annotations follow native module-before-class lookup, including
-PEP 695 type parameters; class-local aliases remain fallbacks when unshadowed.
+For ordinary names in postponed model annotations, module bindings take precedence
+over class-local aliases. Dexpot 0.11.1 and newer follow msgspec 0.23's rule for
+PEP 695 type parameters: those parameters take precedence over same-named module
+bindings, including in module-qualified forward references. With older msgspec
+versions, the module binding takes precedence.
 Generic-model availability still follows native interpreter/msgspec support.
 Opaque module namespace getters, including replacement `__dict__` descriptors,
 are rejected before the exporter reads their namespace.
@@ -438,6 +460,10 @@ route declaration rather than the handler function, so one handler can be reused
 applications with different route contracts.
 
 ### Request context
+
+Dexpot 0.11.0 adds `request.peer`, the direct TCP peer as `(IP, port)`
+or `None` when unavailable. [Try the local diagnostic](examples/request_peer.py).
+Behind a proxy this is the proxy's endpoint; forwarded headers do not affect it.
 
 Annotate a handler parameter with the public `Request` type to receive the parsed request
 through the endpoint's precompiled direct-call path:
@@ -647,8 +673,7 @@ The shipped foundation now includes the HTTP-hardening gate and the optional nat
 request-head seam. Remaining work is organized around four gates:
 
 1. Consolidate the already-shipped request-aware response handling and output policy, then
-   extend the shipped request context with decoded query parameters, cookies, and client metadata,
-   and complete middleware and schemas;
+   build on the shipped cookie and direct-peer views, and complete middleware and schemas;
 2. publish reproducible GIL and free-threaded benchmarks with correctness parity; and
 3. add production operations without replacing the synchronous execution model; and
 4. grow runnable examples, testing support, deployment guidance, and stable extension points.
