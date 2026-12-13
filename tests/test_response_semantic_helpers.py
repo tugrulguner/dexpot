@@ -14,6 +14,7 @@ from dexpot._response_semantics import (
     check_length,
     dataclass_items,
     is_record,
+    object_items,
     omitted,
     reject_nonfinite,
     substitute,
@@ -32,6 +33,7 @@ from dexpot._response_semantics import (
         is_record,
         array_items,
         dataclass_items,
+        object_items,
     ],
 )
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
@@ -59,6 +61,34 @@ def test_response_item_extraction(engine):
         prepare(Request("GET", "/", {}, "", {}))
     with pytest.raises(TypeError, match="expected an array"):
         prepare({"value": 7})
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_object_item_selection(engine):
+    class Item(msgspec.Struct, tag="item", omit_defaults=True):
+        value: int = msgspec.field(name="v")
+        extra: int = 0
+
+    class Wrapped(Enum):
+        ITEM = Item(7)
+        REQUEST = Request("GET", "/", {}, "", {})
+
+    @dataclass
+    class Record:
+        value: int
+        missing: Any = msgspec.UNSET
+
+    class Array(msgspec.Struct, array_like=True):
+        value: int
+
+    prepare = engine.compile_preparer(dict[str, Any], _plans._checked_fallback)
+    assert prepare({"value": 7}) == {"value": 7}
+    assert prepare(Wrapped.ITEM) == {"type": "item", "v": 7}
+    assert prepare(Record(7)) == {"value": 7}
+    with pytest.raises(TypeError, match="Request context cannot be serialized as a response"):
+        prepare(Wrapped.REQUEST)
+    with pytest.raises(TypeError, match="expected an object"):
+        prepare(Array(7))
 
 
 def test_native_checked_fallback_shares_the_nonfinite_guard():
