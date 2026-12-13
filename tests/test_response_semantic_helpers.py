@@ -6,7 +6,7 @@ from typing import Annotated
 import msgspec
 import pytest
 
-from dexpot import _response, _response_legacy
+from dexpot import _plans, _response, _response_legacy
 from dexpot._response_semantics import (
     check_length,
     is_record,
@@ -23,6 +23,10 @@ from dexpot._response_semantics import (
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
     assert getattr(_response, helper.__name__) is helper
     assert getattr(_response_legacy, helper.__name__) is helper
+
+
+def test_native_checked_fallback_shares_the_nonfinite_guard():
+    assert _plans._reject_nonfinite is reject_nonfinite
 
 
 def test_shared_primitives_preserve_edge_semantics():
