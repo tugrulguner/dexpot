@@ -1,14 +1,18 @@
 """Shared response-semantic primitives stay identical across preparation engines."""
 
 import math
-from typing import Annotated
+from dataclasses import dataclass
+from enum import Enum
+from typing import Annotated, Any
 
 import msgspec
 import pytest
 
-from dexpot import _plans, _response, _response_legacy
+from dexpot import Request, _plans, _response, _response_legacy
 from dexpot._response_semantics import (
+    array_items,
     check_length,
+    dataclass_items,
     is_record,
     omitted,
     reject_nonfinite,
@@ -18,11 +22,43 @@ from dexpot._response_semantics import (
 
 
 @pytest.mark.parametrize(
-    "helper", [reject_nonfinite, check_length, omitted, substitute, type_info, is_record]
+    "helper",
+    [
+        reject_nonfinite,
+        check_length,
+        omitted,
+        substitute,
+        type_info,
+        is_record,
+        array_items,
+        dataclass_items,
+    ],
 )
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
     assert getattr(_response, helper.__name__) is helper
     assert getattr(_response_legacy, helper.__name__) is helper
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_response_item_extraction(engine):
+    class Pair(msgspec.Struct, array_like=True, tag="pair"):
+        value: int
+
+    class Wrapped(Enum):
+        PAIR = Pair(7)
+
+    @dataclass
+    class Record:
+        value: int
+        missing: Any = msgspec.UNSET
+
+    prepare = engine.compile_preparer(list[Any], _plans._checked_fallback)
+    assert prepare(Wrapped.PAIR) == ["pair", 7]
+    assert prepare([Record(7)]) == [{"value": 7}]
+    with pytest.raises(TypeError, match="Request context"):
+        prepare(Request("GET", "/", {}, "", {}))
+    with pytest.raises(TypeError, match="expected an array"):
+        prepare({"value": 7})
 
 
 def test_native_checked_fallback_shares_the_nonfinite_guard():
