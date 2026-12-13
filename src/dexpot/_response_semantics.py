@@ -5,10 +5,38 @@ from __future__ import annotations
 import math
 import types
 import typing
+from dataclasses import fields as dataclass_fields
 from dataclasses import is_dataclass
+from enum import Enum
 from typing import Annotated, Any, get_args, get_origin
 
 import msgspec
+
+from .requests import Request
+
+
+def dataclass_items(value: Any) -> Any:
+    fields = dataclass_fields(value) if is_dataclass(value) else type(value).__attrs_attrs__
+    for field in fields:
+        item = getattr(value, field.name)
+        if item is not msgspec.UNSET:
+            yield field.name, item
+
+
+def array_items(value: Any) -> Any:
+    while isinstance(value, Enum):
+        value = value.value
+    if isinstance(value, Request):
+        raise TypeError("Request context cannot be serialized as a response")
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return iter(value)
+    if isinstance(value, msgspec.Struct) and type(value).__struct_config__.array_like:
+        config = type(value).__struct_config__
+        return iter(
+            ([config.tag] if config.tag is not None else [])
+            + [getattr(value, attr) for attr in type(value).__struct_fields__]
+        )
+    raise TypeError("expected an array")
 
 
 def reject_nonfinite(value: Any) -> None:
