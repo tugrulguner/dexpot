@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import types
 import typing
+from collections.abc import Callable
 from dataclasses import fields as dataclass_fields
 from dataclasses import is_dataclass
 from enum import Enum
@@ -21,6 +22,20 @@ def dataclass_items(value: Any) -> Any:
         item = getattr(value, field.name)
         if item is not msgspec.UNSET:
             yield field.name, item
+
+
+def object_items(value: Any, struct_items: Callable[[Any], Any]) -> Any:
+    while isinstance(value, Enum):
+        value = value.value
+    if isinstance(value, Request):
+        raise TypeError("Request context cannot be serialized as a response")
+    if isinstance(value, dict):
+        return value.items()
+    if isinstance(value, msgspec.Struct) and not type(value).__struct_config__.array_like:
+        return struct_items(value)
+    if is_record(value):
+        return dataclass_items(value)
+    raise TypeError("expected an object")
 
 
 def array_items(value: Any) -> Any:

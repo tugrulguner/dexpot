@@ -19,6 +19,7 @@ from ._response_semantics import (
     check_length,
     dataclass_items,
     is_record,
+    object_items,
     omitted,
     reject_nonfinite,
     substitute,
@@ -124,7 +125,7 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
             key_prepare, value_prepare = compile_type(key_type), compile_type(value_type)
 
             def mapping(value: Any) -> Any:
-                entries = object_items(value)
+                entries = object_items(value, struct_items)
                 output = {}
                 for key, item in entries:
                     public_key = key_prepare(key)
@@ -454,19 +455,6 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
         result = msgspec.to_builtins(value)
         reject_nonfinite(result)
         return result
-
-    def object_items(value: Any) -> Any:
-        while isinstance(value, Enum):
-            value = value.value
-        if isinstance(value, Request):
-            raise TypeError("Request context cannot be serialized as a response")
-        if isinstance(value, dict):
-            return value.items()
-        if isinstance(value, msgspec.Struct) and not type(value).__struct_config__.array_like:
-            return struct_items(value)
-        if is_record(value):
-            return dataclass_items(value)
-        raise TypeError("expected an object")
 
     def struct_items(value: Any) -> Any:
         cls = type(value)
