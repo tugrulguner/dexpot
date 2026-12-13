@@ -14,7 +14,7 @@ from dexpot._response_semantics import (
     check_length,
     dataclass_items,
     is_record,
-    make_struct_items,
+    make_dynamic_preparer,
     object_items,
     omitted,
     reject_nonfinite,
@@ -35,7 +35,7 @@ from dexpot._response_semantics import (
         array_items,
         dataclass_items,
         object_items,
-        make_struct_items,
+        make_dynamic_preparer,
     ],
 )
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
@@ -129,6 +129,37 @@ def test_struct_omission_still_checks_nested_requests(engine, schema):
         prepare(value)
     hidden.clear()
     assert prepare(value) == expected
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_dynamic_projection_checks_keys_before_values(engine):
+    class Key(Enum):
+        NAME = "name"
+
+    class Row(msgspec.Struct, array_like=True, tag=0):
+        data: Any
+
+    prepare = engine.compile_preparer(Any, _plans._checked_fallback)
+    request = Request("GET", "/", {}, "", {})
+    with pytest.raises(TypeError, match="unsupported JSON object key"):
+        prepare(Row({True: request}))
+    with pytest.raises(TypeError, match="Request context"):
+        prepare(Row({Key.NAME: [request]}))
+    with pytest.raises(ValueError, match="non-finite"):
+        prepare(Row({Key.NAME: [math.inf]}))
+    with pytest.raises(ValueError, match="non-finite"):
+        prepare(Row({math.nan: request}))
+    data = [1.5]
+    result = prepare(Row({Key.NAME: data}))
+    data.clear()
+    assert result == [0, {"name": [1.5]}]
+
+
+def test_dynamic_preparers_are_graph_local():
+    first, first_items = make_dynamic_preparer()
+    second, second_items = make_dynamic_preparer()
+    assert first is not second
+    assert first_items is not second_items
 
 
 def test_native_checked_fallback_shares_the_nonfinite_guard():

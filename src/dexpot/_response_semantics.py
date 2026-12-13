@@ -50,6 +50,47 @@ def make_struct_items(dynamic: Callable[[Any], Any]) -> Callable[[Any], Any]:
     return struct_items
 
 
+def make_dynamic_preparer() -> tuple[Callable[[Any], Any], Callable[[Any], Any]]:
+    """Bind recursive projection and lazy Struct iteration to one compiler graph."""
+
+    def dynamic(value: Any) -> Any:
+        if isinstance(value, Request):
+            raise TypeError("Request context cannot be serialized as a response")
+        if type(value) in (str, int, bool, type(None)):
+            return value
+        if isinstance(value, float):
+            reject_nonfinite(value)
+            return float(value)
+        if isinstance(value, Enum):
+            return dynamic(value.value)
+        if isinstance(value, dict):
+            output = {}
+            for key, item in value.items():
+                public_key = dynamic(key)
+                if type(public_key) not in (str, int, float):
+                    raise TypeError("unsupported JSON object key")
+                output[public_key] = dynamic(item)
+            return output
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return [dynamic(item) for item in value]
+        if isinstance(value, msgspec.Struct):
+            cls = type(value)
+            config = cls.__struct_config__
+            if config.array_like:
+                return ([config.tag] if config.tag is not None else []) + [
+                    dynamic(getattr(value, attr)) for attr in cls.__struct_fields__
+                ]
+            return {name: dynamic(item) for name, item in struct_items(value)}
+        if is_record(value):
+            return {name: dynamic(item) for name, item in dataclass_items(value)}
+        result = msgspec.to_builtins(value)
+        reject_nonfinite(result)
+        return result
+
+    struct_items = make_struct_items(dynamic)
+    return dynamic, struct_items
+
+
 def object_items(value: Any, struct_items: Callable[[Any], Any]) -> Any:
     while isinstance(value, Enum):
         value = value.value
