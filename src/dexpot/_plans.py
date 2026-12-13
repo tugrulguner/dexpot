@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import math
 import sys
 import typing
 import unicodedata
@@ -18,6 +17,7 @@ from typing import Any
 import msgspec
 
 from ._inputs import _MISSING, InputBinding, get_marker
+from ._response_semantics import reject_nonfinite as _reject_nonfinite
 
 # Keep the established compiler outside the measured free-threaded Darwin path.
 if sys.platform == "darwin" and not getattr(sys, "_is_gil_enabled", lambda: True)():
@@ -491,19 +491,6 @@ def _validate_response_schema(info: Any, seen: set[int]) -> None:
     elif isinstance(info, (tuple, list)):
         for item in info:
             _validate_response_schema(item, seen)
-
-
-def _reject_nonfinite(value: Any) -> None:
-    """Reject floats that JSON encoding would otherwise silently turn into null."""
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError("non-finite floats are not supported in checked responses")
-    if isinstance(value, dict):
-        for key, item in value.items():
-            _reject_nonfinite(key)
-            _reject_nonfinite(item)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            _reject_nonfinite(item)
 
 
 def _contains_request(value: Any, seen: set[int]) -> bool:
