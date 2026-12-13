@@ -24,6 +24,32 @@ def dataclass_items(value: Any) -> Any:
             yield field.name, item
 
 
+def make_struct_items(dynamic: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """Bind omitted-field checks to this compiler graph's recursive validator."""
+
+    def struct_items(value: Any) -> Any:
+        cls = type(value)
+        config = cls.__struct_config__
+        if config.tag is not None:
+            yield config.tag_field, config.tag
+        names = cls.__struct_fields__
+        defaults = (msgspec.NODEFAULT,) * (
+            len(names) - len(cls.__struct_defaults__)
+        ) + cls.__struct_defaults__
+        for name, attr, default in zip(cls.__struct_encode_fields__, names, defaults, strict=True):
+            raw = getattr(value, attr)
+            if raw is msgspec.UNSET:
+                continue
+            factory = getattr(default, "factory", msgspec.NODEFAULT)
+            if omitted(raw, default, factory, config.omit_defaults):
+                # Omission must never hide protected identities.
+                dynamic(raw)
+                continue
+            yield name, raw
+
+    return struct_items
+
+
 def object_items(value: Any, struct_items: Callable[[Any], Any]) -> Any:
     while isinstance(value, Enum):
         value = value.value

@@ -19,6 +19,7 @@ from ._response_semantics import (
     check_length,
     dataclass_items,
     is_record,
+    make_struct_items,
     object_items,
     omitted,
     reject_nonfinite,
@@ -456,26 +457,7 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
         reject_nonfinite(result)
         return result
 
-    def struct_items(value: Any) -> Any:
-        cls = type(value)
-        config = cls.__struct_config__
-        if config.tag is not None:
-            yield config.tag_field, config.tag
-        names = cls.__struct_fields__
-        defaults = (msgspec.NODEFAULT,) * (
-            len(names) - len(cls.__struct_defaults__)
-        ) + cls.__struct_defaults__
-        for name, attr, default in zip(cls.__struct_encode_fields__, names, defaults, strict=True):
-            raw = getattr(value, attr)
-            if raw is msgspec.UNSET:
-                continue
-            factory = getattr(default, "factory", msgspec.NODEFAULT)
-            if omitted(raw, default, factory, config.omit_defaults):
-                # Omission must never hide protected identities.
-                dynamic(raw)
-                continue
-            yield name, raw
-
+    struct_items = make_struct_items(dynamic)
     prepared = compile_type(schema)
     # Defaults inside a native fallback still belong to the endpoint contract.
     seen_info: set[int] = set()

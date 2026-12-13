@@ -14,6 +14,7 @@ from dexpot._response_semantics import (
     check_length,
     dataclass_items,
     is_record,
+    make_struct_items,
     object_items,
     omitted,
     reject_nonfinite,
@@ -34,6 +35,7 @@ from dexpot._response_semantics import (
         array_items,
         dataclass_items,
         object_items,
+        make_struct_items,
     ],
 )
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
@@ -89,6 +91,44 @@ def test_object_item_selection(engine):
         prepare(Wrapped.REQUEST)
     with pytest.raises(TypeError, match="expected an object"):
         prepare(Array(7))
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_struct_tag_is_validated_before_reading_later_fields(engine):
+    class Tagged(msgspec.Struct, tag=0):
+        later: str
+
+    value = Tagged("unused")
+    del value.later
+    prepare = engine.compile_preparer(dict[str, str], _plans._checked_fallback)
+    with pytest.raises(msgspec.ValidationError, match="Expected `str`, got `int`"):
+        prepare(value)
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+@pytest.mark.parametrize("schema", [Any, dict[str, Any]])
+def test_struct_omission_still_checks_nested_requests(engine, schema):
+    hidden: list[Any] = []
+
+    class Item(msgspec.Struct, tag=0, omit_defaults=True):
+        flag: bool = msgspec.field(name="active")
+        missing: Any = msgspec.UNSET
+        items: list[Any] = msgspec.field(default_factory=list)
+        nested: Any = (hidden,)
+
+    prepare = engine.compile_preparer(schema, _plans._checked_fallback)
+    value = Item(False)
+    expected = {"type": 0, "active": False}
+    assert prepare(value) == expected
+    value.items.append(7)
+    assert prepare(value) == {**expected, "items": [7]}
+    value.items.clear()
+    assert prepare(value) == expected
+    hidden.append(Request("GET", "/", {}, "", {}))
+    with pytest.raises(TypeError, match="Request context"):
+        prepare(value)
+    hidden.clear()
+    assert prepare(value) == expected
 
 
 def test_native_checked_fallback_shares_the_nonfinite_guard():
