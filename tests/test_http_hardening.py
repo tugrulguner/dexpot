@@ -26,6 +26,22 @@ _is_gil_enabled = getattr(sys, "_is_gil_enabled", None)
 _GIL_ENABLED = _is_gil_enabled() if _is_gil_enabled is not None else True
 
 
+def _note_server_stack(process: subprocess.Popen[bytes], exc: Exception) -> None:
+    if not hasattr(signal, "SIGUSR1") or process.poll() is not None:
+        return
+    # Capture before teardown. A live server normally outlasts the bounded
+    # diagnostic read; TimeoutExpired retains the partial stderr bytes.
+    try:
+        process.send_signal(signal.SIGUSR1)
+        _, dump = process.communicate(timeout=0.5)
+    except subprocess.TimeoutExpired as timeout:
+        dump = timeout.stderr
+    except OSError as error:
+        exc.add_note(f"server stack capture failed: {error}")
+        return
+    exc.add_note(dump.decode(errors="replace") if dump else "no server stack received")
+
+
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -39,6 +55,7 @@ def _start_server(
     head_read_seconds: float = 3.0,
     body_read_seconds: float = 3.0,
     max_connections: int = 1024,
+    dump_on_signal: bool = False,
 ) -> subprocess.Popen[bytes]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + env.get("PYTHONPATH", "")
@@ -48,8 +65,11 @@ def _start_server(
     env["DEXPOT_TEST_IDLE_SECONDS"] = str(idle_read_seconds)
     env["DEXPOT_TEST_HEAD_SECONDS"] = str(head_read_seconds)
     env["DEXPOT_TEST_BODY_SECONDS"] = str(body_read_seconds)
+    command = [sys.executable, str(APP), str(port)]
+    if dump_on_signal and hasattr(signal, "SIGUSR1"):
+        command.append("--dump-on-signal")
     process = subprocess.Popen(
-        [sys.executable, str(APP), str(port)],
+        command,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -1050,13 +1070,19 @@ def test_free_threaded_parser_failures_release_connection_slot(raw: bytes, expec
         idle_read_seconds=0.1,
         head_read_seconds=0.5,
         max_connections=1,
+        dump_on_signal=True,
     )
+    stage = "parser response"
+    attempts = 0
+    status = None
     try:
         status, _headers, _body = _request(port, raw)
         assert status == expected
 
+        stage = "health recovery"
         deadline = time.monotonic() + 3
         while True:
+            attempts += 1
             status, _headers, body = _request(
                 port,
                 b"GET /health HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n",
@@ -1067,6 +1093,13 @@ def test_free_threaded_parser_failures_release_connection_slot(raw: bytes, expec
                 raise AssertionError("parser failure did not release its slot")
             time.sleep(0.02)
         assert _json(body) == {"ok": True}
+    except (AssertionError, OSError) as exc:
+        exc.add_note(
+            f"{stage}: expected parser status={expected}, last status={status}, "
+            f"health attempts={attempts}, server pid={process.pid}, exit={process.poll()}"
+        )
+        _note_server_stack(process, exc)
+        raise
     finally:
         if process.poll() is None:
             process.send_signal(signal.SIGTERM)
