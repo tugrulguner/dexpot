@@ -81,4 +81,9 @@ def not_modified() -> tuple[int, dict[str, bool]]:
 
 
 if __name__ == "__main__":
+    if "--dump-on-signal" in sys.argv:
+        import faulthandler
+        import signal
+
+        faulthandler.register(signal.SIGUSR1, all_threads=True)
     app.serve(host="127.0.0.1", port=int(sys.argv[1]))
