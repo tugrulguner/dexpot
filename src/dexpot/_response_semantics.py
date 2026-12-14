@@ -91,6 +91,18 @@ def make_dynamic_preparer() -> tuple[Callable[[Any], Any], Callable[[Any], Any]]
     return dynamic, struct_items
 
 
+def native_scalar(annotation: Any, dynamic: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    def scalar(value: Any) -> Any:
+        normalized = dynamic(value)
+        converted = msgspec.convert(normalized, type=annotation, strict=True)
+        reject_nonfinite(converted)
+        # Retain native scalar identity for omit_defaults (notably enums).
+        # The encoder owns their canonical base64/temporal/UUID spelling.
+        return converted
+
+    return scalar
+
+
 def object_items(value: Any, struct_items: Callable[[Any], Any]) -> Any:
     while isinstance(value, Enum):
         value = value.value
