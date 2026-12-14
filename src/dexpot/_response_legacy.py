@@ -20,6 +20,7 @@ from ._response_semantics import (
     dataclass_items,
     is_record,
     make_dynamic_preparer,
+    native_scalar,
     object_items,
     omitted,
     reject_nonfinite,
@@ -83,7 +84,7 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
                 )
                 for member, _ in members
             ):
-                return native_scalar(annotation)
+                return native_scalar(annotation, dynamic)
 
             def union(value: Any) -> Any:
                 while isinstance(value, Enum):
@@ -409,19 +410,8 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
                 msgspec.inspect.LiteralType,
             ),
         ):
-            return native_scalar(annotation)
+            return native_scalar(annotation, dynamic)
         return fallback(annotation)
-
-    def native_scalar(annotation: Any) -> Prepare:
-        def scalar(value: Any) -> Any:
-            normalized = dynamic(value)
-            converted = msgspec.convert(normalized, type=annotation, strict=True)
-            reject_nonfinite(converted)
-            # Retain native scalar identity for omit_defaults (notably enums).
-            # The encoder owns their canonical base64/temporal/UUID spelling.
-            return converted
-
-        return scalar
 
     dynamic, struct_items = make_dynamic_preparer()
     prepared = compile_type(schema)

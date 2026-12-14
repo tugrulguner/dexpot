@@ -2,8 +2,10 @@
 
 import math
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from typing import Annotated, Any
+from uuid import UUID
 
 import msgspec
 import pytest
@@ -15,6 +17,7 @@ from dexpot._response_semantics import (
     dataclass_items,
     is_record,
     make_dynamic_preparer,
+    native_scalar,
     object_items,
     omitted,
     reject_nonfinite,
@@ -36,6 +39,7 @@ from dexpot._response_semantics import (
         dataclass_items,
         object_items,
         make_dynamic_preparer,
+        native_scalar,
     ],
 )
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
@@ -160,6 +164,37 @@ def test_dynamic_preparers_are_graph_local():
     second, second_items = make_dynamic_preparer()
     assert first is not second
     assert first_items is not second_items
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_native_scalar_projection_and_encoding(engine):
+    class State(Enum):
+        READY = "ready"
+        BUSY = "busy"
+
+    class Result(msgspec.Struct, omit_defaults=True):
+        state: State = State.READY
+
+    state = engine.compile_preparer(State, _plans._checked_fallback)
+    assert state("ready") is State.READY
+    with pytest.raises(msgspec.ValidationError):
+        state(1)
+    with pytest.raises(ValueError, match="non-finite"):
+        state(math.inf)
+    with pytest.raises(TypeError, match="Request context"):
+        state(Request("GET", "/", {}, "", {}))
+    result = engine.compile_preparer(Result, _plans._checked_fallback)
+    assert msgspec.json.encode(result({"state": "ready"})) == b"{}"
+    assert msgspec.json.encode(result({"state": "busy"})) == b'{"state":"busy"}'
+    for value, wire in (
+        (b"\x00\xff", b'"AP8="'),
+        (datetime(2020, 1, 1), b'"2020-01-01T00:00:00"'),
+        (UUID(int=1), b'"00000000-0000-0000-0000-000000000001"'),
+    ):
+        prepare = engine.compile_preparer(type(value), _plans._checked_fallback)
+        converted = prepare(value)
+        assert type(converted) is type(value)
+        assert msgspec.json.encode(converted) == wire
 
 
 def test_native_checked_fallback_shares_the_nonfinite_guard():
