@@ -26,6 +26,7 @@ from ._response_semantics import (
     reject_nonfinite,
     substitute,
     type_info,
+    visit_defaults,
 )
 from .requests import Request
 
@@ -415,28 +416,12 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
 
     dynamic, struct_items = make_dynamic_preparer()
     prepared = compile_type(schema)
-    # Defaults inside a native fallback still belong to the endpoint contract.
-    seen_info: set[int] = set()
-
-    def visit_defaults(info: Any) -> None:
-        if id(info) in seen_info:
-            return
-        seen_info.add(id(info))
-        if isinstance(info, (msgspec.inspect.StructType, msgspec.inspect.DataclassType)):
-            compile_type(info.cls)
-        if isinstance(info, msgspec.Struct):
-            for name in type(info).__struct_fields__:
-                if name not in ("cls", "default", "default_factory"):
-                    visit_defaults(getattr(info, name))
-        elif isinstance(info, (tuple, list)):
-            for item in info:
-                visit_defaults(item)
-
     root_info = infos.get(schema)
     if root_info is None:
         # Preserve rejection of root-only wrappers stripped by compile_type.
         root_info = type_info(schema)
-    visit_defaults(root_info)
+    # Defaults inside a native fallback still belong to the endpoint contract.
+    visit_defaults(root_info, compile_type, set())
     validating_defaults = True
     try:
         for name, prepare, default in defaults_to_check:
