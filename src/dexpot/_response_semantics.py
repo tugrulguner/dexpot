@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import fields as dataclass_fields
 from dataclasses import is_dataclass
 from enum import Enum
-from typing import Annotated, Any, get_args, get_origin
+from typing import Annotated, Any, get_args, get_origin, get_type_hints
 
 import msgspec
 
@@ -175,6 +175,18 @@ def omitted(value: Any, default: Any, factory: Any, enabled: bool, *, wire: bool
         return True
     expected = list if wire and factory is set else factory
     return factory in (list, dict, set) and type(value) is expected and not value
+
+
+def record_annotations(cls: Any, *, is_struct: bool) -> dict[str, Any]:
+    if is_struct:
+        return {f.name: f.type for f in msgspec.structs.fields(cls)}
+    origin = get_origin(cls) or cls
+    parameters = getattr(origin, "__parameters__", ())
+    bindings = dict(zip(parameters, get_args(cls), strict=False))
+    return {
+        name: substitute(hint, bindings)
+        for name, hint in get_type_hints(origin, include_extras=True).items()
+    }
 
 
 def substitute(annotation: Any, bindings: dict[Any, Any]) -> Any:

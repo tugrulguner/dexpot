@@ -1,6 +1,7 @@
 import msgspec
 
 import dexpot._response as response
+import dexpot._response_semantics as semantics
 from dexpot._plans import _checked_fallback
 
 
@@ -71,7 +72,7 @@ def test_record_hints_are_snapshotted(monkeypatch):
     plan = response.compile_binding(Record, _checked_fallback)
     Record.__annotations__["value"] = str
     monkeypatch.setattr(
-        response,
+        semantics,
         "get_type_hints",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("reinspection")),
     )

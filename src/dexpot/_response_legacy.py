@@ -10,7 +10,7 @@ import math
 import sys
 from collections.abc import Callable
 from enum import Enum
-from typing import Annotated, Any, NotRequired, Required, cast, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, NotRequired, Required, cast, get_args, get_origin
 
 import msgspec
 
@@ -23,8 +23,8 @@ from ._response_semantics import (
     native_scalar,
     object_items,
     omitted,
+    record_annotations,
     reject_nonfinite,
-    substitute,
     type_info,
     visit_defaults,
 )
@@ -152,16 +152,7 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
         ):
             cls = info.cls
             is_struct = isinstance(info, msgspec.inspect.StructType)
-            if is_struct:
-                annotations = {f.name: f.type for f in msgspec.structs.fields(cls)}
-            else:
-                origin = get_origin(cls) or cls
-                parameters = getattr(origin, "__parameters__", ())
-                bindings = dict(zip(parameters, get_args(cls), strict=False))
-                annotations = {
-                    name: substitute(hint, bindings)
-                    for name, hint in get_type_hints(origin, include_extras=True).items()
-                }
+            annotations = record_annotations(cls, is_struct=is_struct)
             field_info = info.fields
             fields = tuple(
                 (

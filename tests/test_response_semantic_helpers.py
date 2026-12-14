@@ -20,6 +20,7 @@ from dexpot._response_semantics import (
     native_scalar,
     object_items,
     omitted,
+    record_annotations,
     reject_nonfinite,
     substitute,
     type_info,
@@ -33,7 +34,7 @@ from dexpot._response_semantics import (
         reject_nonfinite,
         check_length,
         omitted,
-        substitute,
+        record_annotations,
         type_info,
         visit_defaults,
         is_record,
@@ -242,6 +243,48 @@ def test_default_traversal_visits_shared_and_recursive_metadata_once():
         visited = []
         visit_defaults((node, [record, node, record]), visited.append, set())
         assert visited == [_RecursiveNode, Record]
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_record_annotations_preserve_bindings_and_encoded_names(engine):
+    from typing import Generic, TypeVar
+
+    T = TypeVar("T")
+
+    @dataclass
+    class Box(Generic[T]):
+        values: Annotated[list[T], msgspec.Meta(min_length=1)]
+
+    class Payload(msgspec.Struct):
+        numbers: Box[int] = msgspec.field(name="ids")
+        labels: Box[str]
+
+    prepare = engine.compile_preparer(Payload, _plans._checked_fallback)
+    valid = {"ids": {"values": [1]}, "labels": {"values": ["one"]}}
+    assert prepare(valid) == valid
+    for key, values in (("ids", []), ("ids", ["1"]), ("labels", [1])):
+        with pytest.raises((TypeError, ValueError, msgspec.ValidationError)):
+            prepare({**valid, key: {"values": values}})
+    assert prepare(valid) == valid
+
+
+def test_binding_reuses_registered_record_annotations(monkeypatch):
+    @dataclass
+    class Inner:
+        value: int
+
+    class Outer(msgspec.Struct):
+        inner: Inner
+
+    binding = _response.PreparationBinding(Outer, _plans._checked_fallback)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("record annotations resolved after registration")
+
+    monkeypatch.setattr(_response, "record_annotations", unexpected)
+    for _ in range(2):
+        prepare = binding.bind()
+        assert prepare({"inner": {"value": 7}}) == {"inner": {"value": 7}}
 
 
 def test_native_checked_fallback_shares_the_nonfinite_guard():
