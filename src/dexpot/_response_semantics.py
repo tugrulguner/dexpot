@@ -16,6 +16,22 @@ import msgspec
 from .requests import Request
 
 
+def visit_defaults(info: Any, compile_type: Callable[[Any], Any], seen_info: set[int]) -> None:
+    """Discover nested records once per registration, without evaluating defaults."""
+    if id(info) in seen_info:
+        return
+    seen_info.add(id(info))
+    if isinstance(info, (msgspec.inspect.StructType, msgspec.inspect.DataclassType)):
+        compile_type(info.cls)
+    if isinstance(info, msgspec.Struct):
+        for name in type(info).__struct_fields__:
+            if name not in ("cls", "default", "default_factory"):
+                visit_defaults(getattr(info, name), compile_type, seen_info)
+    elif isinstance(info, (tuple, list)):
+        for item in info:
+            visit_defaults(item, compile_type, seen_info)
+
+
 def dataclass_items(value: Any) -> Any:
     fields = dataclass_fields(value) if is_dataclass(value) else type(value).__attrs_attrs__
     for field in fields:

@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 import msgspec
@@ -23,6 +23,7 @@ from dexpot._response_semantics import (
     reject_nonfinite,
     substitute,
     type_info,
+    visit_defaults,
 )
 
 
@@ -34,6 +35,7 @@ from dexpot._response_semantics import (
         omitted,
         substitute,
         type_info,
+        visit_defaults,
         is_record,
         array_items,
         dataclass_items,
@@ -195,6 +197,51 @@ def test_native_scalar_projection_and_encoding(engine):
         converted = prepare(value)
         assert type(converted) is type(value)
         assert msgspec.json.encode(converted) == wire
+
+
+class _RecursiveNode(msgspec.Struct):
+    children: list["_RecursiveNode"] = msgspec.field(default_factory=list)
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_registration_walk_checks_defaults_without_running_factories(engine):
+    calls = []
+
+    def factory():
+        calls.append(True)
+        return 7
+
+    class Envelope(msgspec.Struct):
+        tree: _RecursiveNode
+        number: int = msgspec.field(default_factory=factory)
+
+    prepare = engine.compile_preparer(Envelope, _plans._checked_fallback)
+    assert not calls
+    assert prepare({"tree": {"children": [{}]}}) == {
+        "tree": {"children": [{"children": []}]},
+        "number": 7,
+    }
+    assert calls == [True]
+
+    @dataclass(frozen=True)
+    class Invalid:
+        count: int = cast(Any, "invalid")
+
+    with pytest.raises(TypeError, match="invalid checked response default"):
+        engine.compile_preparer(set[Invalid], _plans._checked_fallback)
+
+
+def test_default_traversal_visits_shared_and_recursive_metadata_once():
+    @dataclass
+    class Record:
+        value: int
+
+    node = type_info(_RecursiveNode)
+    record = type_info(Record)
+    for _ in range(2):
+        visited = []
+        visit_defaults((node, [record, node, record]), visited.append, set())
+        assert visited == [_RecursiveNode, Record]
 
 
 def test_native_checked_fallback_shares_the_nonfinite_guard():
