@@ -22,7 +22,9 @@ from ._response_semantics import (
     dataclass_items,
     is_record,
     make_dynamic_preparer,
+    make_fixed_tuple_preparer,
     make_mapping_preparer,
+    make_sequence_preparer,
     native_scalar,
     omitted,
     record_annotations,
@@ -343,23 +345,10 @@ def _compile_graph(
         if isinstance(info, (msgspec.inspect.ListType, msgspec.inspect.VarTupleType)):
             args = get_args(bare)
             child = compile_type(args[0] if args else Any)
-
-            def sequence(value: Any) -> Any:
-                output = [child(item) for item in array_items(value)]
-                check_length(output, info)
-                return output
-
-            return sequence
+            return make_sequence_preparer(info, child)
         if isinstance(info, msgspec.inspect.TupleType):
             children = tuple(compile_type(arg) for arg in get_args(bare))
-
-            def fixed_tuple(value: Any) -> Any:
-                return [
-                    prepare(item)
-                    for prepare, item in zip(children, array_items(value), strict=True)
-                ]
-
-            return fixed_tuple
+            return make_fixed_tuple_preparer(children)
         if type(info) in (
             msgspec.inspect.IntType,
             msgspec.inspect.FloatType,

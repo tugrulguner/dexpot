@@ -17,7 +17,9 @@ from dexpot._response_semantics import (
     dataclass_items,
     is_record,
     make_dynamic_preparer,
+    make_fixed_tuple_preparer,
     make_mapping_preparer,
+    make_sequence_preparer,
     native_scalar,
     omitted,
     record_annotations,
@@ -41,13 +43,47 @@ from dexpot._response_semantics import (
         array_items,
         dataclass_items,
         make_dynamic_preparer,
+        make_fixed_tuple_preparer,
         make_mapping_preparer,
+        make_sequence_preparer,
         native_scalar,
     ],
 )
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
     assert getattr(_response, helper.__name__) is helper
     assert getattr(_response_legacy, helper.__name__) is helper
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+@pytest.mark.parametrize("schema", [list[int], tuple[int, ...]])
+def test_sequence_checks_items_before_length(engine, schema):
+    bounded = Annotated[schema, msgspec.Meta(min_length=2, max_length=2)]
+    prepare = engine.compile_preparer(bounded, _plans._checked_fallback)
+    with pytest.raises(msgspec.ValidationError, match="Expected `int`"):
+        prepare([1, 2, "3"])
+    with pytest.raises(ValueError, match="too short"):
+        prepare([1])
+    with pytest.raises(ValueError, match="too long"):
+        prepare((1, 2, 3))
+    assert prepare((1, 2)) == [1, 2]
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_fixed_tuple_checks_positions_before_arity(engine):
+    class Public(msgspec.Struct):
+        value: int
+
+    class Private(Public):
+        secret: str
+
+    prepare = engine.compile_preparer(tuple[int, Public], _plans._checked_fallback)
+    with pytest.raises(msgspec.ValidationError, match="Expected `int`"):
+        prepare(["1"])
+    with pytest.raises(ValueError, match="shorter"):
+        prepare([1])
+    with pytest.raises(ValueError, match="longer"):
+        prepare([1, Public(2), 3])
+    assert prepare((1, Private(2, "hidden"))) == [1, {"value": 2}]
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
