@@ -17,8 +17,8 @@ from dexpot._response_semantics import (
     dataclass_items,
     is_record,
     make_dynamic_preparer,
+    make_mapping_preparer,
     native_scalar,
-    object_items,
     omitted,
     record_annotations,
     reject_nonfinite,
@@ -40,8 +40,8 @@ from dexpot._response_semantics import (
         is_record,
         array_items,
         dataclass_items,
-        object_items,
         make_dynamic_preparer,
+        make_mapping_preparer,
         native_scalar,
     ],
 )
@@ -70,6 +70,38 @@ def test_response_item_extraction(engine):
         prepare(Request("GET", "/", {}, "", {}))
     with pytest.raises(TypeError, match="expected an array"):
         prepare({"value": 7})
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_mapping_validates_keys_before_values_and_checks_projected_length(engine):
+    class Key(Enum):
+        ONE = "one"
+
+    request = Request("GET", "/", {}, "", {})
+    schema = Annotated[dict[Any, Any], msgspec.Meta(min_length=2, max_length=2)]
+    prepare = engine.compile_preparer(schema, _plans._checked_fallback)
+    with pytest.raises(TypeError, match="unsupported JSON object key"):
+        prepare({True: request})
+    with pytest.raises(TypeError, match="Request context"):
+        prepare({"one": request, True: 2})
+    with pytest.raises(ValueError, match="too short"):
+        prepare({Key.ONE: 1, "one": 2})
+    with pytest.raises(ValueError, match="too long"):
+        prepare({"one": 1, "two": 2, "three": 3})
+    assert prepare({Key.ONE: 1, "two": 2}) == {"one": 1, "two": 2}
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_mapping_projects_typed_values_and_converts_native_keys(engine):
+    class Public(msgspec.Struct):
+        value: int
+
+    class Private(Public):
+        secret: str
+
+    prepare = engine.compile_preparer(dict[UUID, Public], _plans._checked_fallback)
+    key = UUID(int=1)
+    assert prepare({key: Private(7, "hidden")}) == {str(key): {"value": 7}}
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
