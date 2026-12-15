@@ -119,6 +119,28 @@ def native_scalar(annotation: Any, dynamic: Callable[[Any], Any]) -> Callable[[A
     return scalar
 
 
+def make_mapping_preparer(
+    info: msgspec.inspect.DictType,
+    key_prepare: Callable[[Any], Any],
+    value_prepare: Callable[[Any], Any],
+    struct_items: Callable[[Any], Any],
+) -> Callable[[Any], Any]:
+    def mapping(value: Any) -> Any:
+        entries = object_items(value, struct_items)
+        output = {}
+        for key, item in entries:
+            public_key = key_prepare(key)
+            if type(public_key) not in (str, int, float):
+                public_key = msgspec.to_builtins(public_key)
+            if type(public_key) not in (str, int, float):
+                raise TypeError("unsupported JSON object key")
+            output[public_key] = value_prepare(item)
+        check_length(output, info)
+        return output
+
+    return mapping
+
+
 def object_items(value: Any, struct_items: Callable[[Any], Any]) -> Any:
     while isinstance(value, Enum):
         value = value.value

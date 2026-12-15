@@ -20,8 +20,8 @@ from ._response_semantics import (
     dataclass_items,
     is_record,
     make_dynamic_preparer,
+    make_mapping_preparer,
     native_scalar,
-    object_items,
     omitted,
     record_annotations,
     reject_nonfinite,
@@ -126,21 +126,7 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
         if isinstance(info, msgspec.inspect.DictType):
             key_type, value_type = get_args(bare) or (Any, Any)
             key_prepare, value_prepare = compile_type(key_type), compile_type(value_type)
-
-            def mapping(value: Any) -> Any:
-                entries = object_items(value, struct_items)
-                output = {}
-                for key, item in entries:
-                    public_key = key_prepare(key)
-                    if type(public_key) not in (str, int, float):
-                        public_key = msgspec.to_builtins(public_key)
-                    if type(public_key) not in (str, int, float):
-                        raise TypeError("unsupported JSON object key")
-                    output[public_key] = value_prepare(item)
-                check_length(output, info)
-                return output
-
-            return mapping
+            return make_mapping_preparer(info, key_prepare, value_prepare, struct_items)
         if isinstance(
             info,
             (
