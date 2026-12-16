@@ -119,6 +119,27 @@ def native_scalar(annotation: Any, dynamic: Callable[[Any], Any]) -> Callable[[A
     return scalar
 
 
+def make_sequence_preparer(
+    info: msgspec.inspect.ListType | msgspec.inspect.VarTupleType,
+    child: Callable[[Any], Any],
+) -> Callable[[Any], Any]:
+    def sequence(value: Any) -> Any:
+        output = [child(item) for item in array_items(value)]
+        check_length(output, info)
+        return output
+
+    return sequence
+
+
+def make_fixed_tuple_preparer(
+    children: tuple[Callable[[Any], Any], ...],
+) -> Callable[[Any], Any]:
+    def fixed_tuple(value: Any) -> Any:
+        return [prepare(item) for prepare, item in zip(children, array_items(value), strict=True)]
+
+    return fixed_tuple
+
+
 def make_mapping_preparer(
     info: msgspec.inspect.DictType,
     key_prepare: Callable[[Any], Any],
