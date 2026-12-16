@@ -15,14 +15,13 @@ from typing import Annotated, Any, NotRequired, Required, cast, get_args, get_or
 import msgspec
 
 from ._response_semantics import (
-    array_items,
-    check_length,
     dataclass_items,
     is_record,
     make_dynamic_preparer,
     make_fixed_tuple_preparer,
     make_mapping_preparer,
     make_sequence_preparer,
+    make_set_preparer,
     native_scalar,
     omitted,
     record_annotations,
@@ -313,18 +312,9 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
             args = get_args(bare)
             child = compile_type(args[0] if args else Any)
             native = fallback(annotation)
-
-            def native_set(value: Any) -> Any:
-                # Preserve native hashing/deduplication semantics. Children are
-                # fully prepared first, including recursively introduced defaults.
-                deferred_before = deferred_defaults
-                prepared = [child(item) for item in array_items(value)]
-                check_length(prepared, info)
-                if validating_defaults and deferred_defaults != deferred_before:
-                    return prepared
-                return native(prepared)
-
-            return native_set
+            return make_set_preparer(
+                info, child, native, lambda: deferred_defaults if validating_defaults else None
+            )
         if isinstance(info, (msgspec.inspect.ListType, msgspec.inspect.VarTupleType)):
             args = get_args(bare)
             child = compile_type(args[0] if args else Any)
