@@ -76,6 +76,25 @@ def test_array_tagged_union_accepts_object_response(branch, as_record):
     assert request(app)[::2] == (200, b'{"k":2}')
 
 
+@pytest.mark.parametrize("array_tags", [False, True])
+@pytest.mark.parametrize("tags_first", [False, True])
+def test_mixed_union_accepts_opposite_untagged_struct(array_tags, tags_first):
+    class X(msgspec.Struct, array_like=array_tags, tag="x"):
+        value: int
+
+    class Y(msgspec.Struct, array_like=array_tags, tag="y"):
+        value: str
+
+    class Source(msgspec.Struct, array_like=not array_tags):
+        k: int
+
+    branch = dict[str, int] if array_tags else list[int]
+    schema = X | Y | branch if tags_first else branch | X | Y
+    app = Dex()
+    app.get("/value", response=schema)(lambda: Source(2))
+    assert request(app)[::2] == (200, b'{"k":2}' if array_tags else b"[2]")
+
+
 def test_object_tagged_union_accepts_list_response():
     class A(msgspec.Struct, tag="a"):
         value: int

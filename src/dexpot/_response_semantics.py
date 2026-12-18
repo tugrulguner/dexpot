@@ -215,8 +215,8 @@ def make_union_preparer(
         return native_scalar(annotation, dynamic)
 
     # Only bypass tag lookup when the opposite shape has a declared branch.
-    tagged_sources = (dict, msgspec.Struct, list, tuple)
-    tag_records = True
+    tagged_sources = (dict, list, tuple)
+    untagged_array_like: bool | None = None
     if tagged:
         array_tags = next(iter(tagged.values()))[0].array_like
         if array_tags:
@@ -226,8 +226,8 @@ def make_union_preparer(
                 msgspec.inspect.DataclassType,
             )
             if any(isinstance(member, object_types) for member, _ in members):
-                tagged_sources = (msgspec.Struct, list, tuple)
-                tag_records = False
+                tagged_sources = (list, tuple)
+                untagged_array_like = False
         else:
             array_types = (
                 msgspec.inspect.CollectionType,
@@ -235,16 +235,27 @@ def make_union_preparer(
                 msgspec.inspect.NamedTupleType,
             )
             if any(isinstance(member, array_types) for member, _ in members):
-                tagged_sources = (dict, msgspec.Struct)
+                tagged_sources = (dict,)
+                untagged_array_like = True
 
     def union(value: Any) -> Any:
         while isinstance(value, Enum):
             value = value.value
-        dataclass_source = tag_records and is_record(value)
-        if tagged and (isinstance(value, tagged_sources) or dataclass_source):
+        dataclass_source = untagged_array_like is not False and is_record(value)
+        config = (
+            type(value).__struct_config__ if tagged and isinstance(value, msgspec.Struct) else None
+        )
+        if tagged and (
+            isinstance(value, tagged_sources)
+            or dataclass_source
+            or (
+                config is not None
+                and (config.tag is not None or config.array_like != untagged_array_like)
+            )
+        ):
             member = next(iter(tagged.values()))[0]
-            if isinstance(value, msgspec.Struct):
-                tag = type(value).__struct_config__.tag
+            if config is not None:
+                tag = config.tag
             elif dataclass_source:
                 tag = (
                     getattr(value, member.tag_field, msgspec.NODEFAULT)

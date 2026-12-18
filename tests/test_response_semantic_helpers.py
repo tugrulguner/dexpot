@@ -65,7 +65,17 @@ def test_object_tags_do_not_intercept_untagged_arrays(engine, collection):
     class B(msgspec.Struct, tag="b"):
         value: str
 
+    class Pair(msgspec.Struct, array_like=True):
+        first: int
+        second: int
+
+    class Object(msgspec.Struct):
+        k: int
+
     prepare = engine.compile_preparer(A | B | collection, _plans._checked_fallback)
+    assert prepare(Pair(1, 2)) == [1, 2]
+    with pytest.raises(ValueError, match="invalid or missing union tag"):
+        prepare(Object(2))
     assert prepare([1, 2]) == [1, 2]
     assert prepare((1, 2)) == [1, 2]
     with pytest.raises(ValueError, match="no matching response union member"):
@@ -100,6 +110,16 @@ def test_array_tags_do_not_intercept_untagged_objects(engine, branch):
     prepare = engine.compile_preparer(X | Y | schema, _plans._checked_fallback)
     assert prepare({"k": 2}) == {"k": 2}
     assert prepare(Record(2)) == {"k": 2}
+
+    class Object(msgspec.Struct):
+        k: int
+
+    class Array(msgspec.Struct, array_like=True):
+        k: int
+
+    assert prepare(Object(2)) == {"k": 2}
+    with pytest.raises(ValueError, match="invalid or missing union tag"):
+        prepare(Array(2))
     if branch == "dict":
         assert prepare({"type": 1}) == {"type": 1}
     with pytest.raises(ValueError, match="no matching response union member"):
