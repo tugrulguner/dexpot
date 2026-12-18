@@ -50,6 +50,63 @@ def test_dynamic_containers_are_prepared_without_normalization(monkeypatch, sche
     assert calls == []
 
 
+@pytest.mark.parametrize("branch", ["dict", "typed_dict", "dataclass"])
+@pytest.mark.parametrize("as_record", [False, True])
+def test_array_tagged_union_accepts_object_response(branch, as_record):
+    from dataclasses import dataclass
+    from typing import TypedDict
+
+    class Item(TypedDict):
+        k: int
+
+    @dataclass
+    class Record:
+        k: int
+
+    class X(msgspec.Struct, array_like=True, tag="x"):
+        value: int
+
+    class Y(msgspec.Struct, array_like=True, tag="y"):
+        value: str
+
+    app = Dex()
+    schema = {"dict": dict[str, int], "typed_dict": Item, "dataclass": Record}[branch]
+    value = Record(2) if as_record else {"k": 2}
+    app.get("/value", response=X | Y | schema)(lambda: value)
+    assert request(app)[::2] == (200, b'{"k":2}')
+
+
+@pytest.mark.parametrize("array_tags", [False, True])
+@pytest.mark.parametrize("tags_first", [False, True])
+def test_mixed_union_accepts_opposite_untagged_struct(array_tags, tags_first):
+    class X(msgspec.Struct, array_like=array_tags, tag="x"):
+        value: int
+
+    class Y(msgspec.Struct, array_like=array_tags, tag="y"):
+        value: str
+
+    class Source(msgspec.Struct, array_like=not array_tags):
+        k: int
+
+    branch = dict[str, int] if array_tags else list[int]
+    schema = X | Y | branch if tags_first else branch | X | Y
+    app = Dex()
+    app.get("/value", response=schema)(lambda: Source(2))
+    assert request(app)[::2] == (200, b'{"k":2}' if array_tags else b"[2]")
+
+
+def test_object_tagged_union_accepts_list_response():
+    class A(msgspec.Struct, tag="a"):
+        value: int
+
+    class B(msgspec.Struct, tag="b"):
+        value: str
+
+    app = Dex()
+    app.get("/value", response=A | B | list[int])(lambda: [1, 2])
+    assert request(app)[::2] == (200, b"[1,2]")
+
+
 def test_tagged_union_selects_before_evaluating_defaults():
     calls = []
 
