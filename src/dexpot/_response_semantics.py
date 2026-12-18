@@ -107,6 +107,30 @@ def make_dynamic_preparer() -> tuple[Callable[[Any], Any], Callable[[Any], Any]]
     return dynamic, struct_items
 
 
+def primitive_scalar(annotation: Any, info: Any) -> Callable[[Any], Any]:
+    primitive = {
+        msgspec.inspect.IntType: int,
+        msgspec.inspect.FloatType: float,
+        msgspec.inspect.StrType: str,
+        msgspec.inspect.BoolType: bool,
+        msgspec.inspect.NoneType: type(None),
+    }[type(info)]
+    unconstrained = all(getattr(info, name) is None for name in type(info).__struct_fields__)
+
+    def scalar(value: Any) -> Any:
+        if unconstrained and type(value) is primitive:
+            if primitive is float and not math.isfinite(value):
+                raise ValueError("non-finite floats are not supported in checked responses")
+            return value
+        if isinstance(value, Request):
+            raise TypeError("Request context cannot be serialized as a response")
+        value = msgspec.to_builtins(value)
+        reject_nonfinite(value)
+        return msgspec.convert(value, type=annotation, strict=True)
+
+    return scalar
+
+
 def native_scalar(annotation: Any, dynamic: Callable[[Any], Any]) -> Callable[[Any], Any]:
     def scalar(value: Any) -> Any:
         normalized = dynamic(value)

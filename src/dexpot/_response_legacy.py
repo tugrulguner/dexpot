@@ -6,7 +6,6 @@ values; unsupported preparation shapes retain the complete native checked path.
 
 from __future__ import annotations
 
-import math
 import sys
 from collections.abc import Callable
 from enum import Enum
@@ -24,8 +23,8 @@ from ._response_semantics import (
     make_set_preparer,
     native_scalar,
     omitted,
+    primitive_scalar,
     record_annotations,
-    reject_nonfinite,
     type_info,
     visit_defaults,
 )
@@ -329,29 +328,7 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
             msgspec.inspect.BoolType,
             msgspec.inspect.NoneType,
         ):
-            primitive = {
-                msgspec.inspect.IntType: int,
-                msgspec.inspect.FloatType: float,
-                msgspec.inspect.StrType: str,
-                msgspec.inspect.BoolType: bool,
-                msgspec.inspect.NoneType: type(None),
-            }[type(info)]
-            unconstrained = all(
-                getattr(info, name) is None for name in type(info).__struct_fields__
-            )
-
-            def scalar(value: Any) -> Any:
-                if unconstrained and type(value) is primitive:
-                    if primitive is float and not math.isfinite(value):
-                        raise ValueError("non-finite floats are not supported in checked responses")
-                    return value
-                if isinstance(value, Request):
-                    raise TypeError("Request context cannot be serialized as a response")
-                value = msgspec.to_builtins(value)
-                reject_nonfinite(value)
-                return msgspec.convert(value, type=annotation, strict=True)
-
-            return scalar
+            return primitive_scalar(annotation, info)
         if isinstance(
             info,
             (

@@ -22,6 +22,7 @@ from dexpot._response_semantics import (
     make_set_preparer,
     native_scalar,
     omitted,
+    primitive_scalar,
     record_annotations,
     reject_nonfinite,
     substitute,
@@ -33,7 +34,7 @@ from dexpot._response_semantics import (
 @pytest.mark.parametrize(
     "helper",
     [
-        reject_nonfinite,
+        primitive_scalar,
         omitted,
         record_annotations,
         type_info,
@@ -51,6 +52,38 @@ from dexpot._response_semantics import (
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
     assert getattr(_response, helper.__name__) is helper
     assert getattr(_response_legacy, helper.__name__) is helper
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_primitive_scalar_exact_types_and_rejection(engine):
+    for value in (10**12, 1.25, "checked", True, None):
+        prepare = engine.compile_preparer(type(value), _plans._checked_fallback)
+        assert prepare(value) is value
+        with pytest.raises(TypeError, match="Request context"):
+            prepare(Request("GET", "/", {}, "", {}))
+
+    integer = engine.compile_preparer(int, _plans._checked_fallback)
+    for invalid in (True, "1"):
+        with pytest.raises(msgspec.ValidationError, match="Expected `int`"):
+            integer(invalid)
+    floating = engine.compile_preparer(float, _plans._checked_fallback)
+    for invalid_float in (math.inf, -math.inf, math.nan):
+        with pytest.raises(ValueError, match="non-finite"):
+            floating(invalid_float)
+    assert floating(1.5) == 1.5
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_exact_primitive_types_do_not_bypass_constraints(engine):
+    for schema, invalid, valid in (
+        (Annotated[int, msgspec.Meta(ge=1)], 0, 1),
+        (Annotated[float, msgspec.Meta(gt=0)], 0.0, 0.5),
+        (Annotated[str, msgspec.Meta(min_length=2)], "a", "ab"),
+    ):
+        prepare = engine.compile_preparer(schema, _plans._checked_fallback)
+        with pytest.raises(msgspec.ValidationError):
+            prepare(invalid)
+        assert prepare(valid) == valid
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
