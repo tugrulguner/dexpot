@@ -11,7 +11,7 @@ import sys
 import threading
 from collections.abc import Callable
 from enum import Enum
-from typing import Annotated, Any, NotRequired, Required, cast, get_args, get_origin
+from typing import Annotated, Any, NotRequired, Required, get_args, get_origin
 
 import msgspec
 
@@ -23,6 +23,7 @@ from ._response_semantics import (
     make_mapping_preparer,
     make_sequence_preparer,
     make_set_preparer,
+    make_union_preparer,
     native_scalar,
     omitted,
     primitive_scalar,
@@ -75,66 +76,7 @@ def _compile_graph(
             return dynamic
         if isinstance(info, msgspec.inspect.UnionType):
             members = tuple((inspect(a), compile_type(a)) for a in get_args(bare))
-            tagged = {
-                member.tag: (member, prepare)
-                for member, prepare in members
-                if isinstance(member, msgspec.inspect.StructType) and member.tag is not None
-            }
-
-            if all(
-                not isinstance(
-                    member,
-                    (
-                        msgspec.inspect.StructType,
-                        msgspec.inspect.CollectionType,
-                        msgspec.inspect.DictType,
-                        msgspec.inspect.TupleType,
-                        msgspec.inspect.DataclassType,
-                        msgspec.inspect.TypedDictType,
-                        msgspec.inspect.NamedTupleType,
-                        msgspec.inspect.AnyType,
-                    ),
-                )
-                for member, _ in members
-            ):
-                return native_scalar(annotation, dynamic)
-
-            def union(value: Any) -> Any:
-                while isinstance(value, Enum):
-                    value = value.value
-                dataclass_source = is_record(value)
-                if tagged and (
-                    isinstance(value, (dict, msgspec.Struct, list, tuple)) or dataclass_source
-                ):
-                    member = next(iter(tagged.values()))[0]
-                    if isinstance(value, msgspec.Struct):
-                        tag = type(value).__struct_config__.tag
-                    elif dataclass_source:
-                        tag = (
-                            getattr(value, member.tag_field, msgspec.NODEFAULT)
-                            if member.tag_field is not None
-                            else msgspec.NODEFAULT
-                        )
-                    elif isinstance(value, (list, tuple)):
-                        tag = value[0] if member.array_like and value else msgspec.NODEFAULT
-                    elif isinstance(value, dict):
-                        tag = value.get(member.tag_field, msgspec.NODEFAULT)
-                    else:
-                        tag = msgspec.NODEFAULT
-                    selected = tagged.get(cast(str | int, tag)) if type(tag) in (str, int) else None
-                    if selected is None:
-                        raise ValueError("invalid or missing union tag")
-                    return selected[1](value)
-                for member, branch in members:
-                    if isinstance(member, msgspec.inspect.StructType) and member.tag is not None:
-                        continue
-                    try:
-                        return branch(value)
-                    except (TypeError, ValueError, msgspec.ValidationError):
-                        pass
-                raise ValueError("no matching response union member")
-
-            return union
+            return make_union_preparer(annotation, members, dynamic)
         if isinstance(info, msgspec.inspect.DictType):
             key_type, value_type = get_args(bare) or (Any, Any)
             key_prepare, value_prepare = compile_type(key_type), compile_type(value_type)

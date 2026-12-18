@@ -20,6 +20,7 @@ from dexpot._response_semantics import (
     make_mapping_preparer,
     make_sequence_preparer,
     make_set_preparer,
+    make_union_preparer,
     native_scalar,
     omitted,
     primitive_scalar,
@@ -46,12 +47,67 @@ from dexpot._response_semantics import (
         make_mapping_preparer,
         make_sequence_preparer,
         make_set_preparer,
+        make_union_preparer,
         native_scalar,
     ],
 )
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
     assert getattr(_response, helper.__name__) is helper
     assert getattr(_response_legacy, helper.__name__) is helper
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_union_checks_exact_tags_before_preparing_the_selected_branch(engine):
+    class Zero(msgspec.Struct, tag=0, tag_field="kind"):
+        value: int
+
+    class One(msgspec.Struct, tag=1, tag_field="kind"):
+        value: str
+
+    @dataclass
+    class Record:
+        kind: int
+        value: str
+
+    class Wrapped(Enum):
+        ITEM = Zero(7)
+
+    prepare = engine.compile_preparer(Zero | One | None, _plans._checked_fallback)
+    for obj in ({}, {"kind": False}, {"kind": True}, {"kind": "1"}, {"kind": 2}):
+        with pytest.raises(ValueError, match="invalid or missing union tag"):
+            prepare(obj)
+    with pytest.raises(msgspec.ValidationError, match="Expected `int`"):
+        prepare({"kind": 0, "value": "wrong"})
+    assert prepare(None) is None
+    assert prepare(Wrapped.ITEM) == {"kind": 0, "value": 7}
+    assert prepare(Record(1, "ok")) == {"kind": 1, "value": "ok"}
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_union_array_tags_and_untagged_fallback(engine):
+    class First(msgspec.Struct, tag="first", array_like=True):
+        value: int
+
+    class Second(msgspec.Struct, tag="second", array_like=True):
+        value: str
+
+    prepare = engine.compile_preparer(First | Second | int, _plans._checked_fallback)
+    for obj in ([], ("missing", 1)):
+        with pytest.raises(ValueError, match="invalid or missing union tag"):
+            prepare(obj)
+    with pytest.raises(TypeError, match="expected an array"):
+        prepare({"type": "first"})
+    assert prepare(("first", 1)) == ["first", 1]
+    assert prepare(["second", "ok"]) == ["second", "ok"]
+    assert prepare(7) == 7
+    with pytest.raises(ValueError, match="no matching response union member"):
+        prepare("wrong")
+
+    mixed = engine.compile_preparer(list[int] | str, _plans._checked_fallback)
+    assert mixed("ok") == "ok"
+    with pytest.raises(ValueError, match="no matching response union member"):
+        mixed(["wrong"])
+    assert mixed([1]) == [1]
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
