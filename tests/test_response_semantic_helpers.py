@@ -12,7 +12,6 @@ import pytest
 
 from dexpot import Request, _plans, _response, _response_legacy
 from dexpot._response_semantics import (
-    array_items,
     check_length,
     dataclass_items,
     is_record,
@@ -20,6 +19,7 @@ from dexpot._response_semantics import (
     make_fixed_tuple_preparer,
     make_mapping_preparer,
     make_sequence_preparer,
+    make_set_preparer,
     native_scalar,
     omitted,
     record_annotations,
@@ -34,24 +34,61 @@ from dexpot._response_semantics import (
     "helper",
     [
         reject_nonfinite,
-        check_length,
         omitted,
         record_annotations,
         type_info,
         visit_defaults,
         is_record,
-        array_items,
         dataclass_items,
         make_dynamic_preparer,
         make_fixed_tuple_preparer,
         make_mapping_preparer,
         make_sequence_preparer,
+        make_set_preparer,
         native_scalar,
     ],
 )
 def test_both_engines_reexport_the_shared_semantic_helper(helper):
     assert getattr(_response, helper.__name__) is helper
     assert getattr(_response_legacy, helper.__name__) is helper
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+@pytest.mark.parametrize("schema", [set[int], frozenset[int]])
+def test_set_checks_items_and_length_before_native_deduplication(engine, schema):
+    bounded = Annotated[schema, msgspec.Meta(min_length=2, max_length=3)]
+    prepare = engine.compile_preparer(bounded, _plans._checked_fallback)
+    with pytest.raises(msgspec.ValidationError, match="Expected `int`"):
+        prepare([1, 2, 3, "4"])
+    with pytest.raises(ValueError, match="too long"):
+        prepare([1, 2, 1, 2])
+    with pytest.raises(ValueError, match="too short"):
+        prepare([1])
+    assert sorted(prepare([2, 1, 2])) == [1, 2]
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+@pytest.mark.parametrize("collection", [set, frozenset])
+def test_set_deferral_is_local_to_the_default_being_checked(engine, collection):
+    calls = []
+
+    class Inner(msgspec.Struct, eq=False):
+        name: str = msgspec.field(default_factory=lambda: calls.append(1) or "ok")
+
+    items = ("items", collection[Inner], ({},))
+    Output = msgspec.defstruct("Output", [items])
+
+    prepare = engine.compile_preparer(Output, _plans._checked_fallback)
+    assert calls == []
+    assert msgspec.json.encode(prepare({})) == b'{"items":[{"name":"ok"}]}'
+    assert calls == [1]
+
+    # A deferred sibling must not suppress native hashing of unhashable lists.
+    Invalid = msgspec.defstruct("Invalid", [items, ("other", collection[list[int]], ([1],))])
+
+    with pytest.raises(TypeError, match=r"invalid checked response default for .*other"):
+        engine.compile_preparer(Invalid, _plans._checked_fallback)
+    assert calls == [1]
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])

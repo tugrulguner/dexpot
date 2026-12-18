@@ -119,6 +119,27 @@ def native_scalar(annotation: Any, dynamic: Callable[[Any], Any]) -> Callable[[A
     return scalar
 
 
+def make_set_preparer(
+    info: msgspec.inspect.SetType | msgspec.inspect.FrozenSetType,
+    child: Callable[[Any], Any],
+    native: Callable[[Any], Any],
+    deferred_count: Callable[[], int | None],
+) -> Callable[[Any], Any]:
+    """Skip native conversion only when this traversal deferred a user factory."""
+
+    def native_set(value: Any) -> Any:
+        # Preserve native hashing/deduplication semantics. Children are
+        # fully prepared first, including recursively introduced defaults.
+        deferred_before = deferred_count()
+        prepared = [child(item) for item in array_items(value)]
+        check_length(prepared, info)
+        if deferred_before is not None and deferred_count() != deferred_before:
+            return prepared
+        return native(prepared)
+
+    return native_set
+
+
 def make_sequence_preparer(
     info: msgspec.inspect.ListType | msgspec.inspect.VarTupleType,
     child: Callable[[Any], Any],
