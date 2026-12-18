@@ -79,16 +79,29 @@ def test_object_tags_do_not_intercept_untagged_arrays(engine, collection):
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
-def test_array_tags_do_not_intercept_untagged_dicts(engine):
+@pytest.mark.parametrize("branch", ["dict", "typed_dict", "dataclass"])
+def test_array_tags_do_not_intercept_untagged_objects(engine, branch):
+    from typing import TypedDict
+
+    class Item(TypedDict):
+        k: int
+
+    @dataclass
+    class Record:
+        k: int
+
     class X(msgspec.Struct, array_like=True, tag="x"):
         value: int
 
     class Y(msgspec.Struct, array_like=True, tag="y"):
         value: str
 
-    prepare = engine.compile_preparer(X | Y | dict[str, int], _plans._checked_fallback)
+    schema = {"dict": dict[str, int], "typed_dict": Item, "dataclass": Record}[branch]
+    prepare = engine.compile_preparer(X | Y | schema, _plans._checked_fallback)
     assert prepare({"k": 2}) == {"k": 2}
-    assert prepare({"type": 1}) == {"type": 1}
+    assert prepare(Record(2)) == {"k": 2}
+    if branch == "dict":
+        assert prepare({"type": 1}) == {"type": 1}
     with pytest.raises(ValueError, match="no matching response union member"):
         prepare({"k": "2"})
     for obj in ([], ["bad", 1], (1, 2)):

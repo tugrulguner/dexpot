@@ -50,7 +50,19 @@ def test_dynamic_containers_are_prepared_without_normalization(monkeypatch, sche
     assert calls == []
 
 
-def test_array_tagged_union_accepts_dict_response():
+@pytest.mark.parametrize("branch", ["dict", "typed_dict", "dataclass"])
+@pytest.mark.parametrize("as_record", [False, True])
+def test_array_tagged_union_accepts_object_response(branch, as_record):
+    from dataclasses import dataclass
+    from typing import TypedDict
+
+    class Item(TypedDict):
+        k: int
+
+    @dataclass
+    class Record:
+        k: int
+
     class X(msgspec.Struct, array_like=True, tag="x"):
         value: int
 
@@ -58,7 +70,9 @@ def test_array_tagged_union_accepts_dict_response():
         value: str
 
     app = Dex()
-    app.get("/value", response=X | Y | dict[str, int])(lambda: {"k": 2})
+    schema = {"dict": dict[str, int], "typed_dict": Item, "dataclass": Record}[branch]
+    value = Record(2) if as_record else {"k": 2}
+    app.get("/value", response=X | Y | schema)(lambda: value)
     assert request(app)[::2] == (200, b'{"k":2}')
 
 

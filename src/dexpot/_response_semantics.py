@@ -216,11 +216,18 @@ def make_union_preparer(
 
     # Only bypass tag lookup when the opposite shape has a declared branch.
     tagged_sources = (dict, msgspec.Struct, list, tuple)
+    tag_records = True
     if tagged:
         array_tags = next(iter(tagged.values()))[0].array_like
         if array_tags:
-            if any(isinstance(member, msgspec.inspect.DictType) for member, _ in members):
+            object_types = (
+                msgspec.inspect.DictType,
+                msgspec.inspect.TypedDictType,
+                msgspec.inspect.DataclassType,
+            )
+            if any(isinstance(member, object_types) for member, _ in members):
                 tagged_sources = (msgspec.Struct, list, tuple)
+                tag_records = False
         else:
             array_types = (
                 msgspec.inspect.CollectionType,
@@ -233,7 +240,7 @@ def make_union_preparer(
     def union(value: Any) -> Any:
         while isinstance(value, Enum):
             value = value.value
-        dataclass_source = is_record(value)
+        dataclass_source = tag_records and is_record(value)
         if tagged and (isinstance(value, tagged_sources) or dataclass_source):
             member = next(iter(tagged.values()))[0]
             if isinstance(value, msgspec.Struct):
