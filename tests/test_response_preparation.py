@@ -50,6 +50,18 @@ def test_dynamic_containers_are_prepared_without_normalization(monkeypatch, sche
     assert calls == []
 
 
+def test_object_tagged_union_accepts_list_response():
+    class A(msgspec.Struct, tag="a"):
+        value: int
+
+    class B(msgspec.Struct, tag="b"):
+        value: str
+
+    app = Dex()
+    app.get("/value", response=A | B | list[int])(lambda: [1, 2])
+    assert request(app)[::2] == (200, b"[1,2]")
+
+
 def test_tagged_union_selects_before_evaluating_defaults():
     calls = []
 

@@ -57,6 +57,28 @@ def test_both_engines_reexport_the_shared_semantic_helper(helper):
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
+@pytest.mark.parametrize("collection", [list[int], tuple[int, int], tuple[int, ...]])
+def test_object_tags_do_not_intercept_untagged_arrays(engine, collection):
+    class A(msgspec.Struct, tag="a"):
+        value: int
+
+    class B(msgspec.Struct, tag="b"):
+        value: str
+
+    prepare = engine.compile_preparer(A | B | collection, _plans._checked_fallback)
+    assert prepare([1, 2]) == [1, 2]
+    assert prepare((1, 2)) == [1, 2]
+    with pytest.raises(ValueError, match="no matching response union member"):
+        prepare([1, "2"])
+    for obj in ({}, {"type": "unknown"}):
+        with pytest.raises(ValueError, match="invalid or missing union tag"):
+            prepare(obj)
+    with pytest.raises(msgspec.ValidationError, match="Expected `int`"):
+        prepare({"type": "a", "value": "wrong"})
+    assert prepare(B("ok")) == {"type": "b", "value": "ok"}
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
 def test_union_checks_exact_tags_before_preparing_the_selected_branch(engine):
     class Zero(msgspec.Struct, tag=0, tag_field="kind"):
         value: int
