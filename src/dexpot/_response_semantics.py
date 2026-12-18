@@ -214,24 +214,21 @@ def make_union_preparer(
     ):
         return native_scalar(annotation, dynamic)
 
-    # Object tags cannot select a branch for a declared untagged array.
+    # Only bypass tag lookup when the opposite shape has a declared branch.
     tagged_sources = (dict, msgspec.Struct, list, tuple)
-    if (
-        tagged
-        and not next(iter(tagged.values()))[0].array_like
-        and any(
-            isinstance(
-                member,
-                (
-                    msgspec.inspect.CollectionType,
-                    msgspec.inspect.TupleType,
-                    msgspec.inspect.NamedTupleType,
-                ),
+    if tagged:
+        array_tags = next(iter(tagged.values()))[0].array_like
+        if array_tags:
+            if any(isinstance(member, msgspec.inspect.DictType) for member, _ in members):
+                tagged_sources = (msgspec.Struct, list, tuple)
+        else:
+            array_types = (
+                msgspec.inspect.CollectionType,
+                msgspec.inspect.TupleType,
+                msgspec.inspect.NamedTupleType,
             )
-            for member, _ in members
-        )
-    ):
-        tagged_sources = (dict, msgspec.Struct)
+            if any(isinstance(member, array_types) for member, _ in members):
+                tagged_sources = (dict, msgspec.Struct)
 
     def union(value: Any) -> Any:
         while isinstance(value, Enum):
