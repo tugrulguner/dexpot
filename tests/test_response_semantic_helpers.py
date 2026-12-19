@@ -15,6 +15,7 @@ from dexpot._response_semantics import (
     check_length,
     dataclass_items,
     is_record,
+    make_array_record_preparer,
     make_dynamic_preparer,
     make_fixed_tuple_preparer,
     make_mapping_preparer,
@@ -32,6 +33,45 @@ from dexpot._response_semantics import (
 )
 
 
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_array_record_checks_tags_defaults_and_extras_in_order(engine):
+    calls = []
+
+    class Row(msgspec.Struct, array_like=True, tag=0, forbid_unknown_fields=True):
+        value: int
+        label: str = msgspec.field(default_factory=lambda: calls.append(1) or "ok")
+
+    prepare = engine.compile_preparer(Row, _plans._checked_fallback)
+    with pytest.raises(ValueError, match="invalid array tag"):
+        prepare([False, "bad"])
+    with pytest.raises(ValueError, match="missing required array field"):
+        prepare([0])
+    with pytest.raises(msgspec.ValidationError, match="Expected `int`"):
+        prepare([0, "bad"])
+    assert calls == []
+    assert prepare((0, 2)) == [0, 2, "ok"]
+    assert prepare(Row(3, "given")) == [0, 3, "given"]
+    with pytest.raises(TypeError, match="Request context"):
+        prepare([0, 2, "ok", Request("GET", "/", {}, "", {})])
+    with pytest.raises(ValueError, match="unexpected array field"):
+        prepare([0, 2, "ok", 4])
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_nested_array_record_defers_factory_inside_set_default(engine):
+    calls = []
+
+    class Row(msgspec.Struct, array_like=True, eq=False):
+        name: str = msgspec.field(default_factory=lambda: calls.append(1) or "ok")
+
+    Output = msgspec.defstruct("Output", [("items", set[Row], ((),))])
+    prepare = engine.compile_preparer(Output, _plans._checked_fallback)
+    assert calls == []
+    assert msgspec.json.encode(prepare({})) == b'{"items":[["ok"]]}'
+    assert calls == [1]
+
+
 @pytest.mark.parametrize(
     "helper",
     [
@@ -42,6 +82,7 @@ from dexpot._response_semantics import (
         visit_defaults,
         is_record,
         dataclass_items,
+        make_array_record_preparer,
         make_dynamic_preparer,
         make_fixed_tuple_preparer,
         make_mapping_preparer,

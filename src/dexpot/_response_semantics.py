@@ -143,6 +143,59 @@ def native_scalar(annotation: Any, dynamic: Callable[[Any], Any]) -> Callable[[A
     return scalar
 
 
+def make_array_record_preparer(
+    fields: tuple[tuple[msgspec.inspect.Field, Callable[[Any], Any], Any], ...],
+    tag: str | int | None,
+    forbid_unknown: bool,
+    dynamic: Callable[[Any], Any],
+    defer_factory: Callable[[Any], bool],
+) -> Callable[[Any], Any]:
+    """Prepare positional fields for array-like Structs and named tuples."""
+
+    def array(value: Any) -> Any:
+        while isinstance(value, Enum):
+            value = value.value
+        if isinstance(value, Request):
+            raise TypeError("Request context cannot be serialized as a response")
+        if isinstance(value, msgspec.Struct):
+            config = type(value).__struct_config__
+            if not config.array_like:
+                raise TypeError("expected an array")
+            source = ([config.tag] if config.tag is not None else []) + [
+                getattr(value, attr) for attr in type(value).__struct_fields__
+            ]
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            source = value
+        else:
+            raise TypeError("expected an array")
+        iterator = iter(source)
+        output = []
+        if tag is not None:
+            actual = next(iterator, msgspec.NODEFAULT)
+            if type(actual) is not type(tag) or actual != tag:
+                raise ValueError("invalid array tag")
+            output.append(tag)
+        for field, prepare, _ in fields:
+            item = next(iterator, msgspec.NODEFAULT)
+            if item is msgspec.NODEFAULT:
+                if field.default is not msgspec.NODEFAULT:
+                    item = field.default
+                elif field.default_factory is not msgspec.NODEFAULT:
+                    if defer_factory(field.default_factory):
+                        continue
+                    item = field.default_factory()
+                else:
+                    raise ValueError("missing required array field")
+            output.append(prepare(item))
+        for extra in iterator:
+            dynamic(extra)
+            if forbid_unknown:
+                raise ValueError("unexpected array field")
+        return output
+
+    return array
+
+
 def make_set_preparer(
     info: msgspec.inspect.SetType | msgspec.inspect.FrozenSetType,
     child: Callable[[Any], Any],
