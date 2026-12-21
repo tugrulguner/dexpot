@@ -10,6 +10,13 @@ preparation assembles them here. Run `make changelog-draft` to preview the next 
 
 <!-- towncrier release notes start -->
 
+## [0.11.2] - 2026-12-21
+
+### Fixed
+
+- Return valid array and object responses, including untagged Structs, instead of HTTP 500 when a union also declares tagged Structs of the opposite shape.
+
+
 ## [0.11.1] - 2026-12-06
 
 ### Added
