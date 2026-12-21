@@ -16,6 +16,7 @@ import msgspec
 from ._response_semantics import (
     dataclass_items,
     is_record,
+    make_array_record_preparer,
     make_dynamic_preparer,
     make_fixed_tuple_preparer,
     make_mapping_preparer,
@@ -42,6 +43,13 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
     validating_defaults = False
     deferred_defaults = 0
     builtin_factories = (list, dict, set, frozenset, tuple, bytes, str, int, float, bool)
+
+    def defer_factory(factory: Any) -> bool:
+        nonlocal deferred_defaults
+        if not validating_defaults or any(factory is builtin for builtin in builtin_factories):
+            return False
+        deferred_defaults += 1
+        return True
 
     def compile_type(annotation: Any) -> Prepare:
         if get_origin(annotation) in (Required, NotRequired):
@@ -112,54 +120,9 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
             )
 
             if isinstance(info, msgspec.inspect.NamedTupleType) or (is_struct and info.array_like):
-
-                def array(value: Any) -> Any:
-                    nonlocal deferred_defaults
-                    while isinstance(value, Enum):
-                        value = value.value
-                    if isinstance(value, Request):
-                        raise TypeError("Request context cannot be serialized as a response")
-                    if isinstance(value, msgspec.Struct):
-                        config = type(value).__struct_config__
-                        if not config.array_like:
-                            raise TypeError("expected an array")
-                        source = ([config.tag] if config.tag is not None else []) + [
-                            getattr(value, attr) for attr in type(value).__struct_fields__
-                        ]
-                    elif isinstance(value, (list, tuple, set, frozenset)):
-                        source = value
-                    else:
-                        raise TypeError("expected an array")
-                    iterator = iter(source)
-                    output = []
-                    if tag is not None:
-                        actual = next(iterator, msgspec.NODEFAULT)
-                        if type(actual) is not type(tag) or actual != tag:
-                            raise ValueError("invalid array tag")
-                        output.append(tag)
-                    for field, prepare, _ in fields:
-                        item = next(iterator, msgspec.NODEFAULT)
-                        if item is msgspec.NODEFAULT:
-                            if field.default is not msgspec.NODEFAULT:
-                                item = field.default
-                            elif field.default_factory is not msgspec.NODEFAULT:
-                                if validating_defaults and not any(
-                                    field.default_factory is factory
-                                    for factory in builtin_factories
-                                ):
-                                    deferred_defaults += 1
-                                    continue
-                                item = field.default_factory()
-                            else:
-                                raise ValueError("missing required array field")
-                        output.append(prepare(item))
-                    for extra in iterator:
-                        dynamic(extra)
-                        if forbid_unknown:
-                            raise ValueError("unexpected array field")
-                    return output
-
-                return array
+                return make_array_record_preparer(
+                    fields, tag, forbid_unknown, dynamic, defer_factory
+                )
 
             def struct(value: Any) -> Any:
                 nonlocal deferred_defaults
