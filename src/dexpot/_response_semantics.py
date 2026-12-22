@@ -143,6 +143,105 @@ def native_scalar(annotation: Any, dynamic: Callable[[Any], Any]) -> Callable[[A
     return scalar
 
 
+def make_object_record_preparer(
+    cls: type,
+    fields: tuple[tuple[msgspec.inspect.Field, Callable[[Any], Any], Any], ...],
+    *,
+    tag: str | int | None,
+    tag_field: str | None,
+    omit: bool,
+    forbid_unknown: bool,
+    dynamic: Callable[[Any], Any],
+    struct_items: Callable[[Any], Any],
+    defer_factory: Callable[[Any], bool],
+) -> Callable[[Any], Any]:
+    """Project object-shaped records using the current graph's field preparers."""
+    by_name = {f.encode_name: (f, prepare, default) for f, prepare, default in fields}
+    order = ((tag_field,) if tag is not None else ()) + tuple(by_name)
+    getters = tuple((field.name, field.encode_name, prepare, field) for field, prepare, _ in fields)
+
+    def struct(value: Any) -> Any:
+        if type(value) is cls and not omit:
+            output = {tag_field: tag} if tag is not None else {}
+            for attr, name, prepare, field in getters:
+                item = getattr(value, attr)
+                if item is msgspec.UNSET:
+                    if field.default is not msgspec.NODEFAULT:
+                        item = field.default
+                    elif field.default_factory is not msgspec.NODEFAULT:
+                        if defer_factory(field.default_factory):
+                            continue
+                        item = field.default_factory()
+                    elif field.required:
+                        raise ValueError("missing required field")
+                    else:
+                        continue
+                output[name] = prepare(item)
+            return output
+        while isinstance(value, Enum):
+            value = value.value
+        if isinstance(value, Request):
+            raise TypeError("Request context cannot be serialized as a response")
+        if isinstance(value, msgspec.Struct):
+            source_cls = type(value)
+            if source_cls.__struct_config__.array_like:
+                raise TypeError("expected an object")
+            entries = struct_items(value)
+        elif is_record(value):
+            entries = dataclass_items(value)
+        elif isinstance(value, dict):
+            entries = value.items()
+        else:
+            raise TypeError("expected an object")
+        output = {}
+        present = set()
+        if tag is not None:
+            output[tag_field] = tag
+        for name, item in entries:
+            if not isinstance(name, str):
+                name = dynamic(name)
+                if not isinstance(name, str):
+                    raise TypeError("expected a string object key")
+            if name == tag_field and tag is not None:
+                if type(item) is not type(tag) or item != tag:
+                    raise ValueError("invalid tag")
+                continue
+            field_plan = by_name.get(name)
+            if field_plan is None:
+                dynamic(item)
+                if forbid_unknown:
+                    raise ValueError("unknown field")
+                continue
+            field, prepare, default = field_plan
+            present.add(name)
+            public = prepare(item)
+            if not omitted(public, default, field.default_factory, omit, wire=True):
+                output[name] = public
+        for field, prepare, default in fields:
+            if field.encode_name in present:
+                continue
+            if field.default is not msgspec.NODEFAULT:
+                item = field.default
+            elif field.default_factory is not msgspec.NODEFAULT:
+                if defer_factory(field.default_factory):
+                    continue
+                item = field.default_factory()
+            elif not field.required:
+                continue
+            else:
+                raise ValueError("missing required field")
+            public = prepare(item)
+            if omit and field.default is not msgspec.NODEFAULT:
+                continue
+            if not omitted(public, default, field.default_factory, omit, wire=True):
+                output[field.encode_name] = public
+        # Native Struct output follows target field order, independently
+        # of mapping/source-subclass order.
+        return {name: output[name] for name in order if name in output}
+
+    return struct
+
+
 def make_array_record_preparer(
     fields: tuple[tuple[msgspec.inspect.Field, Callable[[Any], Any], Any], ...],
     tag: str | int | None,

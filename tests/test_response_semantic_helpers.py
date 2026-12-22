@@ -13,12 +13,12 @@ import pytest
 from dexpot import Request, _plans, _response, _response_legacy
 from dexpot._response_semantics import (
     check_length,
-    dataclass_items,
     is_record,
     make_array_record_preparer,
     make_dynamic_preparer,
     make_fixed_tuple_preparer,
     make_mapping_preparer,
+    make_object_record_preparer,
     make_sequence_preparer,
     make_set_preparer,
     make_union_preparer,
@@ -31,6 +31,58 @@ from dexpot._response_semantics import (
     type_info,
     visit_defaults,
 )
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_nested_object_record_defers_factory_inside_set_default(engine):
+    calls = []
+
+    class Row(msgspec.Struct, frozen=True):
+        name: str = msgspec.field(default_factory=lambda: calls.append(1) or "ok")
+
+    row = Row(cast(Any, msgspec.UNSET))
+    Output = msgspec.defstruct("Output", [("items", set[Row], (row,))])
+    prepare = engine.compile_preparer(Output, _plans._checked_fallback)
+    assert calls == []
+    assert msgspec.json.encode(prepare({})) == b'{"items":[{"name":"ok"}]}'
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_object_record_projects_in_target_order_and_validates_extras(engine):
+    class Row(msgspec.Struct, tag=0, omit_defaults=True, forbid_unknown_fields=True):
+        number: int = msgspec.field(name="n")
+        label: str
+        items: list[int] = msgspec.field(default_factory=list)
+
+    prepare = engine.compile_preparer(Row, _plans._checked_fallback)
+    value = {"label": "ok", "items": [], "n": 3, "type": 0}
+    assert msgspec.json.encode(prepare(value)) == b'{"type":0,"n":3,"label":"ok"}'
+    with pytest.raises(ValueError, match="invalid tag"):
+        prepare({"type": False, "n": "bad"})
+    with pytest.raises(msgspec.ValidationError, match="Expected `int`"):
+        prepare({"n": "bad", "type": False})
+    with pytest.raises(ValueError, match="unknown field"):
+        prepare({"number": 3})
+    with pytest.raises(TypeError, match="Request context"):
+        prepare({"extra": [Request("GET", "/", {}, "", {})]})
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_exact_object_record_replaces_unset_with_validated_factory_result(engine):
+    calls = []
+
+    class Row(msgspec.Struct, tag="row"):
+        number: int = msgspec.field(name="n", default_factory=lambda: calls.append(1) or 4)
+
+    prepare = engine.compile_preparer(Row, _plans._checked_fallback)
+    row = Row(cast(Any, msgspec.UNSET))
+    assert calls == []
+    assert prepare(row) == {"type": "row", "n": 4}
+    assert prepare({}) == {"type": "row", "n": 4}
+    assert calls == [1, 1]
+    with pytest.raises(msgspec.ValidationError, match="Expected `int`"):
+        prepare(Row(cast(Any, "bad")))
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
@@ -76,16 +128,14 @@ def test_nested_array_record_defers_factory_inside_set_default(engine):
     "helper",
     [
         primitive_scalar,
-        omitted,
         record_annotations,
         type_info,
         visit_defaults,
-        is_record,
-        dataclass_items,
         make_array_record_preparer,
         make_dynamic_preparer,
         make_fixed_tuple_preparer,
         make_mapping_preparer,
+        make_object_record_preparer,
         make_sequence_preparer,
         make_set_preparer,
         make_union_preparer,

@@ -8,29 +8,25 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from enum import Enum
 from typing import Annotated, Any, NotRequired, Required, get_args, get_origin
 
 import msgspec
 
 from ._response_semantics import (
-    dataclass_items,
-    is_record,
     make_array_record_preparer,
     make_dynamic_preparer,
     make_fixed_tuple_preparer,
     make_mapping_preparer,
+    make_object_record_preparer,
     make_sequence_preparer,
     make_set_preparer,
     make_union_preparer,
     native_scalar,
-    omitted,
     primitive_scalar,
     record_annotations,
     type_info,
     visit_defaults,
 )
-from .requests import Request
 
 Prepare = Callable[[Any], Any]
 
@@ -105,7 +101,6 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
                         continue
                     default = field.default_factory()
                 defaults_to_check.append((f"{cls.__name__}.{field.name}", prepare, default))
-            by_name = {f.encode_name: (f, prepare, default) for f, prepare, default in fields}
             omit = cls.__struct_config__.omit_defaults if is_struct else False
             tag = info.tag if is_struct else None
             tag_field = info.tag_field if is_struct else None
@@ -114,104 +109,23 @@ def compile_preparer(schema: Any, fallback: Callable[[Any], Prepare]) -> Prepare
                 if is_struct
                 else isinstance(info, msgspec.inspect.NamedTupleType)
             )
-            order = ((tag_field,) if tag is not None else ()) + tuple(by_name)
-            getters = tuple(
-                (field.name, field.encode_name, prepare, field) for field, prepare, _ in fields
-            )
 
             if isinstance(info, msgspec.inspect.NamedTupleType) or (is_struct and info.array_like):
                 return make_array_record_preparer(
                     fields, tag, forbid_unknown, dynamic, defer_factory
                 )
 
-            def struct(value: Any) -> Any:
-                nonlocal deferred_defaults
-                if type(value) is cls and not omit:
-                    output = {tag_field: tag} if tag is not None else {}
-                    for attr, name, prepare, field in getters:
-                        item = getattr(value, attr)
-                        if item is msgspec.UNSET:
-                            if field.default is not msgspec.NODEFAULT:
-                                item = field.default
-                            elif field.default_factory is not msgspec.NODEFAULT:
-                                if validating_defaults and not any(
-                                    field.default_factory is factory
-                                    for factory in builtin_factories
-                                ):
-                                    deferred_defaults += 1
-                                    continue
-                                item = field.default_factory()
-                            elif field.required:
-                                raise ValueError("missing required field")
-                            else:
-                                continue
-                        output[name] = prepare(item)
-                    return output
-                while isinstance(value, Enum):
-                    value = value.value
-                if isinstance(value, Request):
-                    raise TypeError("Request context cannot be serialized as a response")
-                if isinstance(value, msgspec.Struct):
-                    source_cls = type(value)
-                    if source_cls.__struct_config__.array_like:
-                        raise TypeError("expected an object")
-                    entries = struct_items(value)
-                elif is_record(value):
-                    entries = dataclass_items(value)
-                elif isinstance(value, dict):
-                    entries = value.items()
-                else:
-                    raise TypeError("expected an object")
-                output = {}
-                present = set()
-                if tag is not None:
-                    output[tag_field] = tag
-                for name, item in entries:
-                    if not isinstance(name, str):
-                        name = dynamic(name)
-                        if not isinstance(name, str):
-                            raise TypeError("expected a string object key")
-                    if name == tag_field and tag is not None:
-                        if type(item) is not type(tag) or item != tag:
-                            raise ValueError("invalid tag")
-                        continue
-                    field_plan = by_name.get(name)
-                    if field_plan is None:
-                        dynamic(item)
-                        if forbid_unknown:
-                            raise ValueError("unknown field")
-                        continue
-                    field, prepare, default = field_plan
-                    present.add(name)
-                    public = prepare(item)
-                    if not omitted(public, default, field.default_factory, omit, wire=True):
-                        output[name] = public
-                for field, prepare, default in fields:
-                    if field.encode_name in present:
-                        continue
-                    if field.default is not msgspec.NODEFAULT:
-                        item = field.default
-                    elif field.default_factory is not msgspec.NODEFAULT:
-                        if validating_defaults and not any(
-                            field.default_factory is factory for factory in builtin_factories
-                        ):
-                            deferred_defaults += 1
-                            continue
-                        item = field.default_factory()
-                    elif not field.required:
-                        continue
-                    else:
-                        raise ValueError("missing required field")
-                    public = prepare(item)
-                    if omit and field.default is not msgspec.NODEFAULT:
-                        continue
-                    if not omitted(public, default, field.default_factory, omit, wire=True):
-                        output[field.encode_name] = public
-                # Native Struct output follows target field order, independently
-                # of mapping/source-subclass order.
-                return {name: output[name] for name in order if name in output}
-
-            return struct
+            return make_object_record_preparer(
+                cls,
+                fields,
+                tag=tag,
+                tag_field=tag_field,
+                omit=omit,
+                forbid_unknown=forbid_unknown,
+                dynamic=dynamic,
+                struct_items=struct_items,
+                defer_factory=defer_factory,
+            )
         if isinstance(info, (msgspec.inspect.SetType, msgspec.inspect.FrozenSetType)):
             args = get_args(bare)
             child = compile_type(args[0] if args else Any)
