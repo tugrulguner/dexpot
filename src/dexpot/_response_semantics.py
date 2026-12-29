@@ -187,14 +187,14 @@ def make_object_record_preparer(
             if source_cls.__struct_config__.array_like:
                 raise TypeError("expected an object")
             entries = struct_items(value)
-        elif is_record(value):
+        elif type(value) is not dict and is_record(value):
             entries = dataclass_items(value)
         elif isinstance(value, dict):
             entries = value.items()
         else:
             raise TypeError("expected an object")
         output = {}
-        present = set()
+        skipped: set[str] | None = None
         if tag is not None:
             output[tag_field] = tag
         for name, item in entries:
@@ -213,12 +213,17 @@ def make_object_record_preparer(
                     raise ValueError("unknown field")
                 continue
             field, prepare, default = field_plan
-            present.add(name)
             public = prepare(item)
-            if not omitted(public, default, field.default_factory, omit, wire=True):
+            if not omit or not omitted(public, default, field.default_factory, omit, wire=True):
                 output[name] = public
+            else:
+                if skipped is None:
+                    skipped = set()
+                skipped.add(name)
         for field, prepare, default in fields:
-            if field.encode_name in present:
+            if field.encode_name in output or (
+                skipped is not None and field.encode_name in skipped
+            ):
                 continue
             if field.default is not msgspec.NODEFAULT:
                 item = field.default
@@ -233,7 +238,7 @@ def make_object_record_preparer(
             public = prepare(item)
             if omit and field.default is not msgspec.NODEFAULT:
                 continue
-            if not omitted(public, default, field.default_factory, omit, wire=True):
+            if not omit or not omitted(public, default, field.default_factory, omit, wire=True):
                 output[field.encode_name] = public
         # Native Struct output follows target field order, independently
         # of mapping/source-subclass order.

@@ -34,6 +34,54 @@ from dexpot._response_semantics import (
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_object_projection_tracks_only_supplied_fields_omitted_from_output(engine, monkeypatch):
+    from dexpot import _response_semantics as semantics
+
+    class Row(msgspec.Struct, omit_defaults=True):
+        number: int = msgspec.field(name="n")
+        items: list[int] = msgspec.field(default_factory=list)
+
+    prepare = engine.compile_preparer(Row, _plans._checked_fallback)
+    tracked = []
+    omissions = []
+
+    def count_omissions(*args, **kwargs):
+        omissions.append(args[0])
+        return omitted(*args, **kwargs)
+
+    def track():
+        names: set[str] = set()
+        tracked.append(names)
+        return names
+
+    monkeypatch.setattr(semantics, "set", track, raising=False)
+    assert prepare({"items": [2], "n": 1}) == {"n": 1, "items": [2]}
+    assert prepare({"n": 1}) == {"n": 1}
+    assert tracked == []
+    monkeypatch.setattr(semantics, "omitted", count_omissions)
+    assert prepare({"items": [], "n": 1}) == {"n": 1}
+    assert tracked == [{"items"}]
+    assert omissions == [[], 1]
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_object_projection_prefers_record_fields_on_dict_subclasses(engine):
+    @dataclass
+    class Record(dict):
+        number: int
+
+    class Row(msgspec.Struct):
+        number: int
+
+    prepare = engine.compile_preparer(Row, _plans._checked_fallback)
+    record = Record(7)
+    record["number"] = False
+    assert prepare(record) == {"number": 7}
+    with pytest.raises(msgspec.ValidationError):
+        prepare(dict(record))
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
 def test_nested_object_record_defers_factory_inside_set_default(engine):
     calls = []
 
