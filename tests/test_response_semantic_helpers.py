@@ -71,7 +71,7 @@ def test_object_projection_prefers_record_fields_on_dict_subclasses(engine):
         number: int
 
     class Row(msgspec.Struct):
-        number: int
+        number: int = 0
 
     prepare = engine.compile_preparer(Row, _plans._checked_fallback)
     record = Record(7)
