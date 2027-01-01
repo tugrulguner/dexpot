@@ -34,6 +34,46 @@ from dexpot._response_semantics import (
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
+@pytest.mark.parametrize("width", [7, 8, 9])
+def test_fixed_defaults_preserve_wire_order_and_validate_discarded_fields(engine, width):
+    row = msgspec.defstruct("Row", [(f"f{i}", int, i) for i in range(width)], rename={"f0": "id"})
+    prepare = engine.compile_preparer(row, _plans._checked_fallback)
+    defaults = {"id": 0, **{f"f{i}": i for i in range(1, width)}}
+    last = f"f{width - 1}"
+    expected = {**defaults, "id": 42, last: 99}
+    source = {last: 99, "private": [1], "id": 42}
+    assert list(prepare(source).items()) == list(expected.items())
+    assert prepare({}) == defaults
+    assert prepare(row()) == defaults
+    with pytest.raises(msgspec.ValidationError):
+        prepare({last: False})
+    with pytest.raises(ValueError, match="finite"):
+        prepare({"private": [math.inf], last: False})
+    with pytest.raises(msgspec.ValidationError):
+        prepare({last: False, "private": [math.inf]})
+    assert prepare(source) == expected
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_wide_projection_keeps_unusual_keys_and_mapping_subclasses_on_general_path(engine):
+    class Key(str):
+        pass
+
+    class Source(dict):
+        def items(self):
+            return {"f0": 42}.items()
+
+    row = msgspec.defstruct("Row", [(f"f{i}", int, i) for i in range(8)])
+    prepare = engine.compile_preparer(row, _plans._checked_fallback)
+    expected = {f"f{i}": i for i in range(8)}
+    expected["f0"] = 42
+    assert prepare({Key("f0"): 42}) == expected
+    assert prepare(Source(f0=False)) == expected
+    with pytest.raises(TypeError, match="string object key"):
+        prepare({1: 42})
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
 def test_object_projection_tracks_only_supplied_fields_omitted_from_output(engine, monkeypatch):
     from dexpot import _response_semantics as semantics
 

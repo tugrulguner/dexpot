@@ -156,7 +156,19 @@ def make_object_record_preparer(
     defer_factory: Callable[[Any], bool],
 ) -> Callable[[Any], Any]:
     """Project object-shaped records using the current graph's field preparers."""
-    by_name = {f.encode_name: (f, prepare, default) for f, prepare, default in fields}
+    # Eight is the first measured width where the extra slot table pays off.
+    wide = (
+        len(fields) >= 8
+        and not omit
+        and tag is None
+        and not forbid_unknown
+        and all(f.default is not msgspec.NODEFAULT for f, _, _ in fields)
+    )
+    if wide:
+        # Reuse field plans rather than retaining a second tuple per slot.
+        by_name = {entry[0].encode_name: entry for entry in fields}
+    else:
+        by_name = {f.encode_name: (f, prepare, default) for f, prepare, default in fields}
     order = ((tag_field,) if tag is not None else ()) + tuple(by_name)
     getters = tuple((field.name, field.encode_name, prepare, field) for field, prepare, _ in fields)
 
@@ -244,7 +256,37 @@ def make_object_record_preparer(
         # of mapping/source-subclass order.
         return {name: output[name] for name in order if name in output}
 
-    return struct
+    if not wide:
+        return struct
+    positions = {name: i for i, name in enumerate(order)}
+    missing = object()
+    template = [missing] * len(fields)
+
+    def fixed(value: Any) -> Any:
+        if type(value) is not dict:
+            return struct(value)
+        # Decide before preparing any value: falling back must not run validators twice.
+        for key in value:
+            if type(key) is not str:
+                return struct(value)
+        # Validate in input order, then fill defaults in declaration order.
+        supplied = template.copy()
+        for key, item in value.items():
+            index = positions.get(key)
+            if index is None:
+                dynamic(item)
+            else:
+                supplied[index] = fields[index][1](item)
+        output = {}
+        for index, name in enumerate(order):
+            public = supplied[index]
+            if public is missing:
+                field, prepare, _ = fields[index]
+                public = prepare(field.default)
+            output[name] = public
+        return output
+
+    return fixed
 
 
 def make_array_record_preparer(
