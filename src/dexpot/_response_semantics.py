@@ -162,7 +162,7 @@ def make_object_record_preparer(
         and not omit
         and tag is None
         and not forbid_unknown
-        and all(f.default is not msgspec.NODEFAULT for f, _, _ in fields)
+        and all(f.required or f.default is not msgspec.NODEFAULT for f, _, _ in fields)
     )
     if wide:
         # Reuse field plans rather than retaining a second tuple per slot.
@@ -175,9 +175,10 @@ def make_object_record_preparer(
     def struct(value: Any) -> Any:
         if type(value) is cls and not omit:
             output = {tag_field: tag} if tag is not None else {}
+            unset = msgspec.UNSET
             for attr, name, prepare, field in getters:
                 item = getattr(value, attr)
-                if item is msgspec.UNSET:
+                if item is unset:
                     if field.default is not msgspec.NODEFAULT:
                         item = field.default
                     elif field.default_factory is not msgspec.NODEFAULT:
@@ -282,6 +283,8 @@ def make_object_record_preparer(
             public = supplied[index]
             if public is missing:
                 field, prepare, _ = fields[index]
+                if field.required:
+                    raise ValueError("missing required field")
                 public = prepare(field.default)
             output[name] = public
         return output

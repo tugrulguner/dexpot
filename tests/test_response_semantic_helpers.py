@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, NotRequired, TypedDict, cast
 from uuid import UUID
 
 import msgspec
@@ -31,6 +31,48 @@ from dexpot._response_semantics import (
     type_info,
     visit_defaults,
 )
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+@pytest.mark.parametrize("width", [7, 8, 9])
+def test_mixed_projection_checks_supplied_values_before_missing_fields(engine, width):
+    row = msgspec.defstruct(
+        "Row",
+        [("number", int), *((f"f{i}", int, i) for i in range(1, width))],
+        rename={"number": "id"},
+    )
+    prepare = engine.compile_preparer(row, _plans._checked_fallback)
+    last = f"f{width - 1}"
+    expected = {"id": 42, **{f"f{i}": i for i in range(1, width)}}
+    expected[last] = 99
+    assert list(prepare({last: 99, "id": 42}).items()) == list(expected.items())
+    with pytest.raises(ValueError, match="missing required field"):
+        prepare({"number": 42, **{f"f{i}": i for i in range(1, width)}})
+    with pytest.raises(msgspec.ValidationError):
+        prepare({last: False, "private": [math.inf]})
+    with pytest.raises(ValueError, match="finite"):
+        prepare({"private": [math.inf], last: False})
+    assert (
+        prepare({"id": 1}) == prepare(row(1)) == {"id": 1, **{f"f{i}": i for i in range(1, width)}}
+    )
+
+
+@pytest.mark.parametrize("engine", [_response, _response_legacy])
+def test_wide_optional_fields_stay_absent_without_defaults(engine):
+    class Row(TypedDict):
+        number: int
+        a: NotRequired[int]
+        b: NotRequired[int]
+        c: NotRequired[int]
+        d: NotRequired[int]
+        e: NotRequired[int]
+        f: NotRequired[int]
+        g: NotRequired[int]
+
+    prepare = engine.compile_preparer(Row, _plans._checked_fallback)
+    assert prepare({"number": 1}) == {"number": 1}
+    with pytest.raises(msgspec.ValidationError):
+        prepare({"number": 1, "g": False})
 
 
 @pytest.mark.parametrize("engine", [_response, _response_legacy])
